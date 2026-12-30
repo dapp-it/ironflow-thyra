@@ -213,8 +213,12 @@ kc delete users/THE-ID/credentials/THE-KEYS-ID -r door
 3. **Recovery codes** are off. With `DOOR_RECOVERY_CODES=true` before the first start, people can make a list of
    codes at `/realms/door/account`. It is your choice: a code lets in whoever holds it and knows the e-mail address, with no device
    at all, and can be typed into a false page. **Switched on, they let anybody see whether an e-mail address has an account here.**
-   The sign-in page then asks for that address first, with the passkey below it: Keycloak puts them in this order. People choose
-   their language on that page: chosen on the page that asks for the code, it leads to the passkey instead. Later, at the desk:
+   The sign-in page then asks for that address first, with the passkey below it: Keycloak puts them in this order. Whoever has a
+   passkey is asked for that after the address, and finds the code behind "Another way". People choose their language on the first
+   page: chosen on the page that asks for the code, it leads to the passkey instead.
+
+   Later, at the desk. **A door first started with 1.0.0 needs [its repair](CHANGELOG.md#repair-a-door-first-started-with-100)
+   before this**, whatever version runs it now: with codes on, the steps it was made with let strangers in.
 
 ```bash
 kc update realms/door -s 'browserFlow=sign in, recovery codes true'
@@ -233,17 +237,24 @@ and keep it on another computer; the door may stay open meanwhile:
 It holds everybody's e-mail address and the keys that sign every token. Keep it as you keep the key of your house.
 
 **Back from the copy**, on this computer or on a new one with the same host name and the same version of this repository.
-It replaces what is there. On a new computer do steps 1 and 2 above first:
+It replaces what is there, also what a newer version added since; if the copy cannot be read, it says so and what is there stays.
+On a new computer do steps 1 and 2 above first:
 
 ```bash
 docker compose stop door
 docker compose up -d --wait data
-docker compose exec -T data psql -U postgres -d door -q -1 -v ON_ERROR_STOP=1 < private/copy.sql
-docker compose up -d --wait door
+docker compose exec -T data psql -U postgres -q -c 'drop database if exists door_copy' -c 'create database door_copy owner door'
+docker compose exec -T data psql -U postgres -d door_copy -q -1 -v ON_ERROR_STOP=1 < private/copy.sql \
+  && docker compose exec -T data psql -U postgres -q -c 'drop database door with (force)' -c 'alter database door_copy rename to door'
+docker compose up -d --build --wait door
 ```
+
+A copy brings back the steps of the sign-in, too: one that 1.0.0 made needs
+[the repair](CHANGELOG.md#repair-a-door-first-started-with-100) again.
 
 **Update.** Nothing updates itself. A newer version of this repository names a newer Keycloak: copy the data,
 `git pull`, `docker compose up -d --build --wait door`. Keycloak changes the data for the new version, and there is no way
-back but your copy. The database stays PostgreSQL 18 until a release says otherwise and says how.
+back but your copy: `git checkout` the version you came from, for example `v1.0.0`, and bring the copy back with the commands
+above, not with those of the older page. The database stays PostgreSQL 18 until a release says otherwise and says how.
 
 **Take away.** `docker compose down --volumes` removes the door and **every account**. The files in `private/` are yours to delete.

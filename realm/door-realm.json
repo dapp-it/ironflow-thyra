@@ -148,9 +148,52 @@
           "priority": 10
         },
         {
-          "authenticator": "auth-recovery-authn-code-form",
+          "flowAlias": "proof after the name",
+          "authenticatorFlow": true,
+          "requirement": "CONDITIONAL",
+          "priority": 20
+        }
+      ]
+    },
+    {
+      "alias": "proof after the name",
+      "description": "Asked unless the passkey was used already on the page with the name.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "conditional-credential",
           "authenticatorFlow": false,
           "requirement": "REQUIRED",
+          "priority": 10,
+          "authenticatorConfig": "no passkey yet"
+        },
+        {
+          "flowAlias": "code or passkey",
+          "authenticatorFlow": true,
+          "requirement": "REQUIRED",
+          "priority": 20
+        }
+      ]
+    },
+    {
+      "alias": "code or passkey",
+      "description": "ALTERNATIVE, never REQUIRED: a REQUIRED code that a person does not have yet is offered for making.",
+      "providerId": "basic-flow",
+      "topLevel": false,
+      "builtIn": false,
+      "authenticationExecutions": [
+        {
+          "authenticator": "auth-recovery-authn-code-form",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
+          "priority": 10
+        },
+        {
+          "authenticator": "webauthn-authenticator-passwordless",
+          "authenticatorFlow": false,
+          "requirement": "ALTERNATIVE",
           "priority": 20
         }
       ]
@@ -331,7 +374,15 @@
       ]
     }
   ],
-  "authenticatorConfig": [],
+  "authenticatorConfig": [
+    {
+      "alias": "no passkey yet",
+      "config": {
+        "credentials": "webauthn-passwordless",
+        "included": "false"
+      }
+    }
+  ],
   "requiredActions": [
     {
       "alias": "webauthn-register-passwordless",

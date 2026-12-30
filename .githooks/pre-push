@@ -30,7 +30,7 @@ scanners="$root/.github/scanners"
 [[ -n "${WQ_SCAN_SECRETS:-}" && -d "${WQ_SCAN_SECRETS:-}" ]] || refuse "WQ_SCAN_SECRETS names no folder of local secret values"
 [[ -n "${WQ_PRIVATE_WORDS:-}" && -f "${WQ_PRIVATE_WORDS:-}" ]] || refuse "WQ_PRIVATE_WORDS names no list of private words"
 [[ -n "${WQ_SEALED_REFS:-}" ]] || refuse "WQ_SEALED_REFS names no folder of the sealed reference set"
-for one in secret-scan.sh range_lines.py planted.py sealed-scan.py third-party-texts.test.mjs; do
+for one in secret-scan.sh range_lines.py local_values.py planted.py sealed-scan.py third-party-texts.test.mjs; do
   [[ -f "$scanners/$one" ]] || refuse "the scanner .github/scanners/$one is missing"
 done
 command -v node >/dev/null || refuse "node is not on PATH, so the third-party texts cannot be checked"
@@ -63,7 +63,7 @@ read_tag() (   # a shell of its own, so its folder goes when it ends, refused or
   range="$before..$after"
   WQ_SCAN_REPO="$root" WQ_SCAN_RANGE="$range" bash "$scanners/secret-scan.sh" </dev/null >"$words/said" 2>&1 \
     && grep -qx 'SCAN CLEAN' "$words/said" || { cat "$words/said"; refuse "the secret scan of the name and the message of the tag $1 did not end clean"; }
-  python3 -I "$scanners/sealed-scan.py" scan "$range" "$root" </dev/null >"$words/said" 2>&1 \
+  python3 -IB "$scanners/sealed-scan.py" scan "$range" "$root" </dev/null >"$words/said" 2>&1 \
     && grep -qx 'SEALED CLEAN' "$words/said" || { cat "$words/said"; refuse "the sealed scan of the name and the message of the tag $1 did not end clean"; }
   echo "pre-push: the secret scan and the sealed scan read the name and the message of the tag $1"
 )
@@ -87,7 +87,7 @@ for line in "${pushed[@]}"; do
   fi
   rm -rf "$tree"
   (( texts == 0 )) || refuse "the third-party texts of $local_sha did not pass"
-  python3 -I "$scanners/sealed-scan.py" scan "$local_sha" "$root" </dev/null || refuse "the sealed scan of $local_sha did not end clean"
+  python3 -IB "$scanners/sealed-scan.py" scan "$local_sha" "$root" </dev/null || refuse "the sealed scan of $local_sha did not end clean"
   scanned=$((scanned + 1))
 done
 echo "pre-push: $scanned pushed commit(s), each through the three scans"

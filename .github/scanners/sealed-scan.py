@@ -24,8 +24,8 @@ before its kind, so the tail of a longer name is no name of its own; a protocol 
 is no path. A glob names a kind of file, no file: a name a place holds only after a glob's star (`*.test.mjs`) is no
 mark of its own there.
 
-The kit is no sealed text. Iron-Flow and the repositories cut from it carry the same scan kit byte for byte (KIT: its files, where such
-a repository holds them and where Iron-Flow does), so a sealed note that reviews the kit would make every one of them repeat it:
+The kit is no sealed text. This repository and Iron-Flow carry a scan kit of the same files, each its own copy (KIT: where an open
+repository holds them and where Iron-Flow does), so a sealed note that reviews the kit would make every one of them repeat it:
  - a name of the kit (a path of KIT, a part of one, a file name of one) is no marked token;
  - one name is one mark, however the note cuts it: a token found only inside a name of the kit, or inside a longer token of the same
    unit, is part of that one. A quoted run with spaces keeps a path, a name or an address inside it as marks of their own, so a
@@ -87,6 +87,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True      # a scan leaves the checkout as it found it
 from range_lines import added, as_made, messages, names, packed, printable  # noqa: E402  the one reader of a range, beside this file
 
 WORD = re.compile(r"[a-z0-9]+(?:[._/:-][a-z0-9]+)*")
@@ -97,7 +98,7 @@ SHAPE = re.compile("|".join(TOK[1:]))
 VERSION = re.compile(r"[A-Z]{2,}/\d+(?:\.\d+)*")   # a protocol and its version: no path
 GLOB = re.compile(r"\*\.[\w-]+(?:\.[\w-]+)*")   # a glob's star, its dot and the kind of file after it: no file name
 SHINGLE, SHARED_SHINGLES, SHARED_TOKENS, SHORTEST_TOKEN = 5, 3, 2, 6
-# The scan kit, both layouts: where a repository cut from Iron-Flow holds each file, and where Iron-Flow does.
+# The scan kit, both layouts: where an open repository holds each file, and where Iron-Flow does.
 KIT = (".github/workflows/scans.yml", "scripts/security/split-scanners/scans.yml",
        ".githooks/pre-push", "scripts/security/split-scanners/pre-push",
        ".github/scanners/secret-scan.sh", ".claude/skills/commit-push/secret-scan.sh",
@@ -590,7 +591,8 @@ def selftest(script):
         planted = {"docs/note.md": f"intro\nas said: {' '.join(words[2:10])}\n".encode(), "packed.zip": zipped.getvalue(),
                    f"{marks[0]}/{marks[1]}.txt": b"harmless\n", "docs/new.md": f"{marks[0]} beside {marks[1]}\n".encode(), "docs/run.md": f"run {call}\n".encode(),
                    f"{pair[0]}/{pair[1]}.md": b"harmless\n"}
-        for where in (repo, snapshot):
+        plain = os.path.join(t, "plain")
+        for where in (repo, snapshot, plain):
             os.makedirs(where)
             subprocess.run(["git", "init", "-q", where], check=True, capture_output=True)
         put(repo, "a.txt", f"hello\nsee {call}\n".encode())
@@ -619,6 +621,9 @@ def selftest(script):
         put(snapshot, "notes.txt", (" ".join(words[3:11]) + "\n").encode())
         git(snapshot, "add", "--", "notes.txt")
         git(snapshot, "commit", "-q", "-m", "snapshot")
+        put(plain, "a.txt", b"hello\n")
+        git(plain, "add", "--", "a.txt")
+        git(plain, "commit", "-q", "-m", "plain")
         put(refs, "notes.md", note)
         put(repo, "inside/notes.md", note)      # a set a commit of that repository could carry out
         os.makedirs(os.path.join(t, "empty"))
@@ -629,7 +634,7 @@ def selftest(script):
                 env["WQ_SEALED_REFS"] = folder
             if judged is not None:
                 env[JUDGED] = judged
-            return subprocess.run([sys.executable, "-I", script, "--planted", "judge" if asked else "scan", rng, *asked, where], capture_output=True, text=True, errors="replace",
+            return subprocess.run([sys.executable, "-IB", script, "--planted", "judge" if asked else "scan", rng, *asked, where], capture_output=True, text=True, errors="replace",
                                   env=env, cwd=t, timeout=300)
 
         dirty = run("clean..HEAD", repo)
@@ -639,6 +644,8 @@ def selftest(script):
         checks.append(("it prints no planted word", not any(w in dirty.stdout + dirty.stderr for w in (*words, *marks, *pair, *call.replace("/", " ").split()))))
         checks.append(("a range without any is clean", run("start..clean", repo).returncode == 0))
         checks.append(("a bare revision reads the root commit", run("HEAD", snapshot).returncode == 1))
+        put(plain, "a.txt", " ".join(words).encode())      # changed in the checkout, and in no commit
+        checks.append(("a bare revision is read without the checkout beside it", run("HEAD", plain).returncode == 0))
         for what, folder in (("unset", None), ("missing", os.path.join(t, "missing")), ("empty", os.path.join(t, "empty")),
                              ("inside a git worktree", os.path.join(repo, "inside"))):
             checks.append((f"a set {what} is refused", run("clean..HEAD", repo, folder).returncode == 2))

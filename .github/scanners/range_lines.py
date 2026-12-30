@@ -1,7 +1,8 @@
 r"""What a range of commits would publish, read once and the same way for every check of secret-scan.sh.
 
   added(rng)  -> (commit or None, path, line number, text) for every ADDED line: of every commit, and of the range's net diff
-                 (None). A push publishes each commit, so a line added by one and removed by the next is not gone. Of a merge commit
+                 (None). A push publishes each commit, so a line added by one and removed by the next is not gone. A bare revision has no
+                 net diff: every commit it reaches is read from the root on, and git would compare it with the checkout. Of a merge commit
                  it is what the merge itself wrote (`--diff-merges=remerge`: the difference to the merge git would have made alone).
   names(rng)  -> (commit or None, path) for every file the range adds or changes: a picture and an empty file have no added line
                  one could read, so their names are never read off a "+++" line.
@@ -121,10 +122,16 @@ def added_lines(argv):
                 lineno = int(h.group(2)) - 1
 
 
+def with_net_diff(rng, log, diff):
+    """The git calls that read a range: its commits, and its net diff when it has two ends. `git diff` of one revision compares it with the
+    checkout, which is no part of what goes out."""
+    return [["log", *log, rng], ["diff", *diff, rng]] if ".." in rng else [["log", *log, rng]]
+
+
 def added_by_source(rng):
     """The two streams of `added`, apart: every commit's own lines first, then the net diff of the range."""
-    yield added_lines(["log", *COMMON, *EACH, rng])
-    yield added_lines(["diff", *COMMON, rng])
+    for argv in with_net_diff(rng, [*COMMON, *EACH], COMMON):
+        yield added_lines(argv)
 
 
 def added(rng):
@@ -143,7 +150,7 @@ RAW = ["-z", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=d"]
 def changed(rng):
     """(commit or None, path, mode, blob) of every file the range adds or changes: of every commit (what a merge wrote included)
     and of the range's net diff (None)."""
-    for argv in (["log", *RAW, *EACH, rng], ["diff", *RAW, rng]):
+    for argv in with_net_diff(rng, [*RAW, *EACH], RAW):
         commit, meta = None, None
         for rec in _records(argv):
             if meta is not None:       # the path follows its ":<old mode> <new mode> <old blob> <new blob> <status>" record
@@ -292,7 +299,10 @@ def contents(blobs):
     for blob in blobs:
         proc.stdin.write(f"{blob}\n".encode())
         proc.stdin.flush()
-        size = int(proc.stdout.readline().split()[2])      # "<blob> <type> <size>"; a missing one has no size and stops the check
+        said = proc.stdout.readline().split()      # "<blob> <type> <size>", or "<blob> missing"
+        if len(said) != 3:
+            raise RuntimeError(f"git has no object {blob} in this clone, so the range cannot be read whole")
+        size = int(said[2])
         yield blob, proc.stdout.read(size)
         proc.stdout.read(1)
     proc.stdin.close()
