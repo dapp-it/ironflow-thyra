@@ -7,6 +7,9 @@ What each version brings, newest first. A version is released when its signed ta
 - **Bringing a copy back works after an update too.** What a newer version had added stood in its way, and nothing was
   brought back. The commands in INSTALL.md make a new database of the copy and put it in place of the old one only when that
   worked, so a broken copy changes nothing (#2).
+- **The scan before a push reads every value of the local secrets folder**, whatever file it stands in, and says what it does
+  not compare (#8). It knows the names of more secret files, `.env.production`, `id_ed25519` and `.pfx` among them (#9). The
+  scanners are those of ironflow-omphalos 2.1.1, and so is the scan for human dignity.
 
 ## 1.0.0
 

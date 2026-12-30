@@ -22,7 +22,7 @@ concurrency:
 jobs:
   dignity:
     name: dignity
-    uses: dapp-it/ironflow-omphalos/.github/workflows/dignity-scan.yml@aa04e74d47e55f6fbb0ddd257dc94c081c335a1e # v2.1.0
+    uses: dapp-it/ironflow-omphalos/.github/workflows/dignity-scan.yml@1fc1a655f7527c83c18b86b8e1a1383c6e77e3de # v2.1.1
   settings:
     name: settings
     runs-on: ubuntu-24.04
