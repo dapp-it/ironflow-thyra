@@ -1062,6 +1062,7 @@ for (const [name, old, first] of [["on before the first start", false, true], ["
           assert.match(works(repair), /^Repaired\.$/m);
           assert.match(works(repair), /repaired already/, "typed twice");
         }
+        else assert.equal(works(commands("CHANGELOG.md", "### Repair a door first started with 1.0.0")), "This door is repaired already.\n");
         if (!first) works(commands("INSTALL.md", "**Recovery codes** are off."));
       });
       assert.equal(proofs(), before_, "everybody keeps their passkeys and codes");
@@ -1165,12 +1166,16 @@ for (const [name, old, first] of [["on before the first start", false, true], ["
       assert.equal((await claims(again)).preferred_username, robbed, "their codes do");
       const theirs = at.query(`select u.id, c.id from user_entity u join credential c on c.user_id = u.id where u.email = '${robbed}' order by c.created_date offset 1`).split("\n").map((row) => row.split("|"));
       assert.equal(theirs.length, 2, "codes and a passkey beside the owner's own");
-      const [proofs, events, sessions] = ["Every passkey and every list of codes", "What was made, removed or joined", "Who is signed in, since when"].map((place) => works(commands("CHANGELOG.md", place)));
-      for (const one of theirs.flat()) assert.ok(proofs.includes(one), `${one} is not in the list\n${proofs}`);
-      for (const kind of ["recovery-authn-codes", "webauthn-passwordless"]) assert.match(events, new RegExp(`${robbed} +\\| UPDATE_CREDENTIAL +\\| ${kind}`));
-      assert.ok(sessions.includes(robbed), sessions);
-      const [proof] = commands("CHANGELOG.md", "Take away at the desk what its person does not know").split("\n"), [one, all] = commands("CHANGELOG.md", "Then end the sessions").split("\n");
+      const look = () => {
+        const [proofs, events, sessions] = ["Every passkey and every list of codes", "What was made, removed or joined", "Who is signed in, since when", "Which outside accounts are joined"].map((place) => works(commands("CHANGELOG.md", place)));
+        for (const one of theirs.flat()) assert.ok(proofs.includes(one), `${one} is not in the list\n${proofs}`);
+        for (const kind of ["recovery-authn-codes", "webauthn-passwordless"]) assert.match(events, new RegExp(`${robbed} +\\| UPDATE_CREDENTIAL +\\| ${kind}`));
+        assert.ok(sessions.includes(robbed), sessions);
+      };
+      look();
+      const [proof] = commands("CHANGELOG.md", "**Take away, all in one visit to the desk.**").split("\n"), [one, all] = commands("CHANGELOG.md", "Then, before you open the door again, end the sessions").split("\n");
       await at.desk(async () => {
+        look();
         for (const [id, key] of theirs) works(proof.replace("THE-ID", id).replace("THE-KEYS-ID", key));
         works(one.replace("THE-ID", theirs[0][0]));
         assert.deepEqual([at.of(robbed, "offline_user_session"), Number(at.of(coded, "offline_user_session")) > 0], ["0", true], "one person signed out");
@@ -1241,7 +1246,7 @@ describe("coming from outside, judged by what is there afterwards", options, () 
       // What was joined to somebody in the first round, found and taken away with the commands of the release notes.
       const type = (text) => { const done = at.type(text); assert.equal(done.status, 0, `${text}\n${done.stdout}\n${done.stderr}`); return done.stdout; };
       const joined = type(commands("CHANGELOG.md", "Which outside accounts are joined")).match(/keyed-false@example\.org +\| (\S+) +\| \S+ +\| (\S+)/);
-      type(commands("CHANGELOG.md", "Take away at the desk what its person does not know").split("\n")[1].replace("THE-ID", joined[2]).replace("THE-PROVIDER", joined[1]));
+      type(commands("CHANGELOG.md", "**Take away, all in one visit to the desk.**").split("\n")[1].replace("THE-ID", joined[2]).replace("THE-PROVIDER", joined[1]));
       assert.equal(at.of("keyed-false@example.org", "federated_identity"), "0");
     });
     for (const [who, holds] of [["bare", ""], ["coded", "recovery-authn-codes"], ["keyed", "webauthn-passwordless"]]) {
@@ -1284,5 +1289,193 @@ describe("coming from outside, judged by what is there afterwards", options, () 
     assert.equal(await unknown.page.locator("#registerWebAuthn").count(), round === "true" ? 1 : 0);
     assert.equal(at.query(`select count(*) from user_entity u join realm r on r.id = u.realm_id and r.name = 'door' where u.email = '${nobody}'`), round === "true" ? "1" : "0");
     await unknown.context.close();
+  });
+});
+
+describe("how long somebody stays, with recovery codes on", options, () => {
+  let at, one, all;
+  const read = (token) => JSON.parse(Buffer.from(token.split(".")[1], "base64url"));
+  const post = async (path, form) => { const answer = await ask(`${REALM}/protocol/openid-connect/${path}`, { form }); return { status: answer.status, ...(answer.text.startsWith("{") ? JSON.parse(answer.text) : {}) }; };
+  before(async () => {
+    if (!LIVE) return;
+    at = door("door-test-1", { DOOR_NEW_PEOPLE: "true", DOOR_APP_REDIRECT: APP, DOOR_RECOVERY_CODES: "true" });
+    at.remove();
+    await at.open();
+    [one, all] = [await person(), await person()];
+    await register(one, "one@example.org");
+    await register(all, "all@example.org");
+  });
+  after(async () => { for (const me of [one, all]) await me?.context.close(); at?.remove(); });
+  const own = "from client c join realm r on r.id = c.realm_id and r.name = 'door'";
+
+  test("who may ask for a session of a day: Keycloak's own clients may, the application may not", (t) => {
+    const scopes = (which) => `coalesce((select string_agg(s.name, ' ' order by s.name) from client_scope_client x join client_scope s on s.id = x.scope_id where x.client_id = c.id and ${which}), '')`;
+    const clients = at.query(`select c.client_id, c.enabled, c.public_client, ${scopes("x.default_scope")}, ${scopes("not x.default_scope")} ${own} order by 1`).split("\n").map((row) => row.split("|"));
+    for (const [id, enabled, open, always, asked] of clients) t.diagnostic(`${id}: enabled ${enabled}, public ${open}, default scopes: ${always || "-"}, optional scopes: ${asked || "-"}`);
+    const role = at.query(`with recursive held as (select k.id, k.name::text from keycloak_role k join realm r on r.default_role = k.id where r.name = 'door'
+      union select k.id, coalesce((select client_id || ' ' from client where id = k.client), '') || k.name from held join composite_role x on x.composite = held.id join keycloak_role k on k.id = x.child_role) select name from held order by 1`).split("\n");
+    t.diagnostic(`the default role holds: ${role.join(", ")}`);
+    assert.deepEqual(role, ["account manage-account", "account manage-account-links", "account view-profile", "default-roles-door", "offline_access", "uma_authorization"]);
+    assert.deepEqual(clients.filter(([, , , always]) => always.split(" ").includes("offline_access")), []);
+    assert.deepEqual(clients.filter(([, , , , asked]) => asked.split(" ").includes("offline_access")).map(([id]) => id),
+      ["account", "account-console", "admin-cli", "broker", "realm-management", "security-admin-console"]);
+    assert.deepEqual(clients.find(([id]) => id === "app").slice(3), ["basic email profile", ""]);
+  });
+
+  test("a session of a day ends when the operator signs its person out, or everybody", async (t) => {
+    const clients = at.query(`select c.client_id ${own} where c.public_client and c.enabled order by 1`).split("\n");
+    const backs = { account: `${REALM}/account/`, "account-console": `${REALM}/account/`, "security-admin-console": `${BASE}/admin/door/console/`, app: APP };
+    const kept = new Map([[one, []], [all, []]]);
+    for (const [me, tokens] of kept) for (const id of clients) {
+      const back = backs[id] ?? `${REALM}/account/`;
+      // Asked with the cookies of the person's browser: the page behind the address would use the code up for itself.
+      const asked = request({ scope: "openid offline_access" }, id, back);
+      const cookie = (await me.context.cookies(asked.url)).map(({ name, value }) => `${name}=${value}`).join("; ");
+      const answer = await ask(asked.url, { headers: { cookie } });
+      const to = answer.headers.location ? new URL(answer.headers.location).searchParams : new URLSearchParams();
+      const got = to.has("code") ? await post("token", { grant_type: "authorization_code", code: to.get("code"), client_id: id, redirect_uri: back, code_verifier: asked.verifier }) : {};
+      const kind = got.refresh_token ? read(got.refresh_token).typ : null;
+      if (me === one) t.diagnostic(`${id}, asked for offline_access: ${kind ? `a token of the kind ${kind}, good for ${got.refresh_expires_in} s; the access token for ${got.expires_in} s` : `none (${to.get("error") ?? got.error_description ?? `answer ${answer.status}`})`}`);
+      if (kind) { tokens.push({ id, token: got.refresh_token, kind }); assert.ok(got.expires_in <= 300, "an access token lives five minutes"); }
+      for (const [path, form] of [["token", { grant_type: "password", username: "one@example.org", password: "x" }], ["auth/device", {}]]) {
+        const no = await post(path, { ...form, client_id: id, scope: "openid offline_access" });
+        assert.deepEqual([no.access_token, no.refresh_token, no.device_code], [undefined, undefined, undefined], `${id}, ${path}`);
+      }
+    }
+    for (const [me, tokens] of kept) {
+      await start(me);
+      const { code } = me;
+      const got = await post("token", { grant_type: "authorization_code", code, client_id: "app", redirect_uri: APP, code_verifier: me.asked.verifier });
+      tokens.push({ id: "app", token: got.refresh_token, kind: read(got.refresh_token).typ });
+      assert.deepEqual(tokens.map(({ id, kind }) => `${id} ${kind}`), ["account Offline", "account-console Offline", "security-admin-console Offline", "app Refresh"]);
+    }
+    const works = async (me, when) => { const told = [];
+      for (const one of kept.get(me)) {
+        const got = await post("token", { grant_type: "refresh_token", refresh_token: one.token, client_id: one.id });
+        if (got.refresh_token) one.token = got.refresh_token;
+        told.push(got.access_token ? "works" : got.error_description);
+      }
+      t.diagnostic(`${when}: ${kept.get(me).map(({ id, kind }, at) => `${id} ${kind}: ${told[at]}`).join(", ")}`);
+      return told.filter((word) => word === "works").length; };
+    const flags = (email) => at.query(`select string_agg(distinct s.offline_flag, ' ' order by s.offline_flag) from offline_user_session s join user_entity u on u.id = s.user_id join realm r on r.id = u.realm_id and r.name = 'door' where u.email = '${email}'`);
+    assert.deepEqual([await works(one, "one, before"), await works(all, "all, before"), flags("one@example.org"), flags("all@example.org")], [4, 4, "0 1", "0 1"]);
+    const type = (text) => { const done = at.type(text); assert.equal(done.status, 0, `${text}\n${done.stdout}\n${done.stderr}`); return done.stdout; };
+    const seen = type(commands("CHANGELOG.md", "Who is signed in, since when"));
+    for (const flag of [0, 1]) assert.match(seen, new RegExp(`one@example\\.org( +\\| [\\d :-]+){2} \\| +${flag} +\\|`), "the usual session and the long one");
+    const [signOut, signOutAll] = commands("CHANGELOG.md", "Then, before you open the door again, end the sessions").split("\n");
+    await at.desk(async () => {
+      type(signOut.replace("THE-ID", at.query("select u.id from user_entity u join realm r on r.id = u.realm_id and r.name = 'door' where u.email = 'one@example.org'")));
+      assert.deepEqual([await works(one, "one, signed out by the operator"), await works(all, "all, meanwhile")], [0, 4]);
+      type(signOutAll);
+      assert.equal(await works(all, "all, everybody signed out"), 0);
+    });
+    assert.deepEqual([await works(one, "one, the door open again"), await works(all, "all, the door open again")], [0, 0]);
+    assert.deepEqual([flags("one@example.org"), flags("all@example.org")], ["", ""]);
+  });
+});
+
+describe("the repair, broken off after each command that writes", { ...options, timeout: 3_000_000 }, () => {
+  // Every sign-in here is tried at the desk, while the steps stand as the broken-off repair left them: the same Keycloak, the same data.
+  const F = "authentication/flows/name%20and%20recovery%20code/executions";
+  let at, keyed, count = 0;
+  before(async () => {
+    if (!LIVE) return;
+    at = door("door-test-1", { DOOR_NEW_PEOPLE: "true", DOOR_APP_REDIRECT: APP, DOOR_RECOVERY_CODES: "true" }, realmOf100());
+    at.remove();
+    await at.open();
+    keyed = await person();
+    await register(keyed, "keyed@example.org");
+    await giveUp("bare@example.org");
+  });
+  after(async () => { await keyed?.context.close(); at?.remove(); });
+
+  test("nothing gets weaker than 1.0.0 was, passkeys and codes go on working, and the next whole run repairs", async (t) => {
+    const repair = commands("CHANGELOG.md", "### Repair a door first started with 1.0.0");
+    const writes = repair.split("\n").filter((line) => /^(proof|condition|choice)=|^(kc|add|ask) /.test(line) || /kc delete "authentication\/executions\/\$old"/.test(line)).map((line) => line.replace(/^.*then (kc delete)/, "$1").slice(0, 76));
+    assert.equal(writes.length, 9, writes.join("\n"));
+    const steps = () => at.kcadm("get", F, "-r", "door", "--format", "csv", "--noquotes", "--fields", "level,requirement,priority,providerId,displayName,alias").replaceAll("\r", "").trim();
+    const configs = () => at.query("select count(*) from authenticator_config where alias = 'no passkey yet'");
+    /** Types the repair and kills its shell right after the command number `after` that writes, as a closed terminal does. */
+    const broken = (after) => {
+      const counter = join(work, `writes-${count++}`);
+      writeFileSync(counter, "0");
+      const done = at.type(`eval "$(declare -f kc | sed '1s/kc/real/')"
+        kc() { real "$@"; local r=$?; case $1 in create|update|delete) n=$(($(cat '${counter}') + 1)); echo $n > '${counter}'; if [ $n -ge ${after} ]; then kill -9 $BLOCK; fi;; esac; return $r; }
+        ${repair.replace("(\n", "(\nBLOCK=$BASHPID\n")}`);
+      assert.equal(readFileSync(counter, "utf8").trim(), String(after), "killed after that command, and nothing written after it");
+      assert.doesNotMatch(done.stdout, /repaired/i);
+      assert.notEqual(done.status, 0);
+    };
+    await at.desk(async () => {
+      const [asIn100] = [steps()];
+      const top = at.query("select f.id from authentication_flow f join realm r on r.id = f.realm_id where r.name = 'door' and f.alias = 'name and recovery code'");
+      const rounds = [...writes.map((what, at) => ({ what, breaks: [at + 1] })), { what: "a second run: kc delete of what the first one left", breaks: [3, 1] }];
+      for (const { what, breaks } of rounds) {
+        const email = `coded-${count}@example.org`, me = await person();
+        me.sub = (await register(me, email)).sub;
+        me.codes = await makeCodes(me);
+        await keepCodes(me);
+        await claims(me);
+        const held = at.held(email);
+        for (const after of breaks) broken(after);
+        const seen = [];
+        // By the address alone nobody is in. Who has no codes yet may be offered to make some, as on 1.0.0, and nobody else.
+        for (const [who, mayMake] of [["keyed@example.org", true], ["bare@example.org", true], [email, false]]) {
+          const thief = await person();
+          await typeAddress(thief, who);
+          const offered = await thief.page.locator("#saveRecoveryAuthnCodesBtn, #registerWebAuthn").count();
+          assert.equal(thief.code, null, `${what}: ${who} by the address alone`);
+          assert.equal(await isIn(thief), null, `${what}: ${who} by the address alone`);
+          if (!mayMake) assert.equal(offered, 0, `${what}: ${who} has codes, and new ones are offered`);
+          seen.push(`${who.replace(/[-@].*/, "")}: ${offered ? "offered to make some, as on 1.0.0" : "refused"}`);
+          await thief.context.close();
+        }
+        const wrong = await person();
+        await typeAddress(wrong, email);
+        await askForCode(wrong);
+        const asks = async (one, code) => {
+          await one.page.locator("#recoveryCodeInput").fill(code);
+          const answer = one.page.waitForResponse((page) => page.request().method() === "POST" && page.url().includes("/login-actions/"));
+          await one.page.locator("#kc-login").click();
+          await answer;
+          await pause(1000);
+        };
+        await asks(wrong, "WRNG00000000");
+        assert.equal(wrong.code, null, `${what}: a wrong code`);
+        assert.equal(await isIn(wrong), null, `${what}: a wrong code`);
+        await wrong.context.close();
+        // With a code, and with the passkey. Where a second proof is asked for, as 1.0.0 did after a passkey, the next code is given.
+        const more = async (one) => { let times = 0; while (!one.code && times < 3 && await one.page.locator("#recoveryCodeInput, #try-another-way").count()) { await askForCode(one); await asks(one, me.codes.shift()); times++; } return times; };
+        const elsewhere = await person();
+        await typeAddress(elsewhere, email);
+        seen.push(`codes asked for on the way in with a code: ${await more(elsewhere)}`);
+        assert.equal((await claims(elsewhere)).sub, me.sub, `${what}: with a code`);
+        await elsewhere.context.close();
+        await me.context.clearCookies();
+        await start(me);
+        await usePasskey(me);
+        await pause(1000);
+        seen.push(`after a passkey: ${await more(me)}`);
+        assert.equal((await claims(me)).sub, me.sub, `${what}: with the passkey`);
+        assert.equal(at.held(email), held, what);
+        // The next whole run.
+        const left = configs(), done = at.type(repair);
+        assert.deepEqual([done.status, done.stdout.trim().split("\n").pop()], [0, breaks.at(-1) === 9 ? "This door is repaired already." : "Repaired."], `${what}\n${done.stdout}\n${done.stderr}`);
+        assert.equal(configs(), "1", `${what}: the setting is there once`);
+        const thief = await person();
+        await typeAddress(thief, "keyed@example.org");
+        assert.deepEqual([await thief.page.locator("#saveRecoveryAuthnCodesBtn, #registerWebAuthn").count(), thief.code], [0, null], `${what}: repaired`);
+        await thief.context.close();
+        t.diagnostic(`broken off after ${breaks.join(", then ")} (${what}): ${seen.join("; ")}; settings "no passkey yet" left: ${left}; then: ${done.stdout.trim().split("\n").pop()}`);
+        await me.context.close();
+        // Back to the steps of 1.0.0 for the next place.
+        const block = steps().split("\n").length && at.kcadm("get", F, "-r", "door", "--format", "csv", "--noquotes", "--fields", "id,level,displayName").replaceAll("\r", "").split("\n").find((line) => line.includes(",0,proof after the name")).split(",")[0];
+        at.kcadm("create", "authentication/executions", "-r", "door", "-s", `parentFlow=${top}`, "-s", "requirement=REQUIRED", "-s", "priority=20", "-s", "authenticator=auth-recovery-authn-code-form");
+        at.kcadm("delete", `authentication/executions/${block}`, "-r", "door");
+        assert.deepEqual([steps(), configs()], [asIn100, "0"], "the steps of 1.0.0 again");
+      }
+      const last = at.type(repair);
+      assert.equal(last.stdout.trim(), "Repaired.", last.stderr);
+    });
   });
 });

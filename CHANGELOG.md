@@ -74,7 +74,7 @@ After the repair, switch them on again with the commands in [INSTALL.md](INSTALL
 Only a door with recovery codes on could be. **The repair deletes nothing**: recovery codes, passkeys, outside accounts and
 sessions that a stranger made go on working after it. So repair first, then look, then take away.
 
-These four commands only read, and need no desk. Times are UTC.
+**Look.** These four commands only read, and work with the door open and at the desk. Times are UTC.
 
 Every passkey and every list of codes, newest first:
 
@@ -93,11 +93,12 @@ docker compose exec -T data psql -U postgres -d door -c "select to_timestamp(e.e
   where r.name = 'door' and e.type <> 'LOGIN_ERROR' order by e.event_time desc"
 ```
 
-Who is signed in, since when, and from where:
+Who is signed in, since when, and from where. `offline_flag` is 1 for a session that may last 24 hours, and 0 for the usual one,
+which ends after eight hours at the latest:
 
 ```bash
 docker compose exec -T data psql -U postgres -d door -c "select u.email, to_timestamp(s.created_on)::timestamp(0) as since,
-  to_timestamp(s.last_session_refresh)::timestamp(0) as last_used, s.data::json ->> 'ipAddress' as ip_address, u.id as the_id
+  to_timestamp(s.last_session_refresh)::timestamp(0) as last_used, s.offline_flag, s.data::json ->> 'ipAddress' as ip_address, u.id as the_id
   from offline_user_session s join user_entity u on u.id = s.user_id join realm r on r.id = u.realm_id
   where r.name = 'door' order by s.created_on desc"
 ```
@@ -113,21 +114,24 @@ docker compose exec -T data psql -U postgres -d door -c "select u.email, f.ident
 that worked is not recorded, and the address may be Docker's own. So ask each person whether they made what stands there, on
 that day. If they did not, a stranger was in their account: look in your applications, too, for what was done in their name.
 
-Take away at the desk what its person does not know. A passkey or a list of codes, then an outside account:
+**Take away, all in one visit to the desk.** While the door is open, a stranger who is still signed in could make another passkey
+after you looked. So open the desk, which closes the door, and look once more with the four commands. Then take away what its
+person does not know, a passkey or a list of codes, and an outside account:
 
 ```bash
 kc delete users/THE-ID/credentials/THE-KEYS-ID -r door
 kc delete users/THE-ID/federated-identity/THE-PROVIDER -r door
 ```
 
-Then end the sessions, those of one person or everybody's. By itself a session ends after eight hours at the latest:
+Then, before you open the door again, end the sessions, those of one person or everybody's. Both commands end the long ones, too:
 
 ```bash
 kc create users/THE-ID/logout -r door
 kc create realms/door/logout-all
 ```
 
-Your applications may keep sessions of their own: end those there.
+An application that checks a token by itself may accept it for up to five more minutes. Your applications may also keep sessions of
+their own: end those there.
 
 ## 1.0.0
 
