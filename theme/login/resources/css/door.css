@@ -1,0 +1,215 @@
+/* Change these. A logo is a file beside this folder (img/logo.svg) and two lines: --door-logo: url("../img/logo.svg"); --door-logo-height: 3rem;
+   It stands below the star. To have it in the star's place, or no star at all: --door-star-size: 0px; */
+:root {
+  --door-accent: #b03f00;
+  --door-accent-hover: #913100;
+  --door-on-accent: #fdfcf8;
+  --door-page: #fbfaf7;
+  --door-page-text: #1e1a14;
+  --door-card: #fffffe;
+  --door-card-text: #1e1a14;
+  --door-card-quiet: #5e574f;
+  --door-card-line: #dbd7d2;
+  --door-headings: ui-serif, Georgia, "Times New Roman", serif;
+  --door-logo: none;
+  --door-logo-height: 0px;
+  --door-star-size: 24px;
+  --door-star: #5e574f;
+  /* The gate behind the card: its iron, the bars, the gaps between them, and the line of light where the two leaves meet. */
+  --gate-iron: #362f2a;
+  --gate-bar: #453b35;
+  --gate-edge: #221c18;
+  --gate-light: #ffc981;
+}
+:root.pf-v5-theme-dark {
+  --door-accent: #f68a51;
+  --door-accent-hover: #feaa76;
+  --door-on-accent: #150a06;
+  --door-page: #100d0a;
+  --door-page-text: #eeebe5;
+  --door-card: #191511;
+  --door-card-text: #eeebe5;
+  --door-card-quiet: #aca7a0;
+  --door-card-line: #413c37;
+  --door-card-box: #27211c;
+  --door-card-field: #332c26;
+  --door-star: #aca7a0;
+  --gate-iron: #1d1713;
+  --gate-bar: #28201b;
+  --gate-edge: #080504;
+  --gate-light: #f1af64;
+}
+
+/* Keycloak's own variables, and the ones of PatternFly it is built on. */
+:root {
+  --keycloak-bg-logo-url: none;
+  --keycloak-card-top-color: transparent;
+}
+:root, :root.pf-v5-theme-dark {
+  --pf-v5-global--primary-color--100: var(--door-accent);
+  --pf-v5-global--primary-color--200: var(--door-accent-hover);
+  --pf-v5-global--link--Color: var(--door-accent);
+  --pf-v5-global--link--Color--hover: var(--door-accent-hover);
+  --pf-v5-global--Color--100: var(--door-card-text);
+  --pf-v5-global--Color--200: var(--door-card-quiet);
+  --pf-v5-global--BorderColor--100: var(--door-card-line);
+  --pf-v5-global--active-color--100: var(--door-accent);
+}
+
+.pf-v5-c-form-control {
+  --pf-v5-c-form-control--hover--after--BorderBottomColor: var(--door-accent);
+  --pf-v5-c-form-control--focus--after--BorderBottomColor: var(--door-accent);
+}
+:root.pf-v5-theme-dark {
+  --pf-v5-global--BackgroundColor--300: var(--door-card-box);
+  --pf-v5-global--BackgroundColor--400: var(--door-card-field);
+}
+.pf-v5-theme-dark .pf-v5-c-form-control { --pf-v5-c-form-control--m-readonly--BackgroundColor: var(--door-card-box); }
+.pf-v5-c-data-list, .pf-v5-c-data-list__item {
+  --pf-v5-c-data-list--BorderTopColor: var(--door-card-line);
+  --pf-v5-c-data-list__item--BorderBottomColor: var(--door-card-line);
+  --pf-v5-c-data-list__item--BackgroundColor: var(--door-card);
+}
+.pf-v5-theme-dark .pf-v5-c-panel { --pf-v5-c-panel--BackgroundColor: var(--door-card-box); --pf-v5-c-panel--m-raised--BackgroundColor: var(--door-card-box); }
+
+.pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--door-accent);
+  --pf-v5-c-button--m-primary--Color: var(--door-on-accent);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--door-accent-hover);
+  --pf-v5-c-button--m-primary--hover--Color: var(--door-on-accent);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--door-accent-hover);
+  --pf-v5-c-button--m-primary--focus--Color: var(--door-on-accent);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--door-accent-hover);
+  --pf-v5-c-button--m-primary--active--Color: var(--door-on-accent);
+}
+
+/* The gate, drawn on Keycloak's own frame: the name on the lintel, two leaves with the card where a lock would be, and the
+   threshold. The page grows with the card and scrolls; the leaves grow with it. Nothing moves. The spaces around and above the button
+   do not grow with the text, so that who reads at twice the size still finds the button on the first screen of a small phone. */
+.login-pf body { height: auto; min-height: 100%; background: var(--door-page); }
+.pf-v5-c-login { display: block; min-height: 100vh; min-height: 100dvh; padding: 0; }
+.pf-v5-c-login__container {
+  display: grid;
+  grid-template: "lintel" auto "leaves" 1fr "threshold" auto / minmax(0, 1fr);
+  gap: 0;
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 0;
+}
+.pf-v5-c-login__header {
+  z-index: 1;
+  grid-area: lintel;
+  margin: 0;
+  padding: 16px;
+  background: var(--door-page);
+  box-shadow: 0 2px 0 0 var(--gate-edge);
+}
+#kc-header-wrapper {
+  margin: 0;
+  color: var(--door-page-text) !important;
+  font-family: var(--door-headings);
+  font-size: min(clamp(1.75rem, 1.4rem + 1.5vw, 2.25rem), 14vw);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.pf-v5-c-login__container::before {
+  --bars: var(--gate-edge) 0 30px, var(--gate-iron) 30px 33px, var(--gate-bar) 33px 38px, var(--gate-iron) 38px 44px, var(--gate-edge) 44px 46px;
+  --rail: var(--gate-edge), var(--gate-bar) 22%, var(--gate-iron) 78%, var(--gate-edge);
+  --glow: color-mix(in srgb, var(--gate-light) 45%, transparent), color-mix(in srgb, var(--gate-light) 14%, transparent);
+  --shine: color-mix(in srgb, var(--gate-light) 20%, transparent);
+  content: "";
+  grid-area: leaves;
+  background:
+    /* where the leaves meet: the line of light, and its glow */
+    linear-gradient(var(--gate-light), var(--gate-light)) center / 4px 100% no-repeat,
+    linear-gradient(90deg, var(--glow) 45%, transparent) calc(50% + 1.25rem) / 2.5rem 100% no-repeat,
+    linear-gradient(270deg, var(--glow) 45%, transparent) calc(50% - 1.25rem) / 2.5rem 100% no-repeat,
+    linear-gradient(90deg, transparent 25%, var(--shine) 50%, transparent 75%),
+    /* two rails hold the bars, one above and one below the card */
+    linear-gradient(var(--rail)) 0 22px / 100% 26px no-repeat,
+    linear-gradient(var(--rail)) 0 calc(100% - 22px) / 100% 26px no-repeat,
+    /* the bars of each leaf, and the gaps between them; the right leaf mirrors the left one */
+    repeating-linear-gradient(90deg, var(--bars)) left / 50% 100% no-repeat,
+    repeating-linear-gradient(270deg, var(--bars)) right / 50% 100% no-repeat,
+    var(--gate-iron);
+}
+.pf-v5-c-login__container::after {
+  content: "";
+  grid-area: threshold;
+  height: 2.75rem;
+  background: var(--door-page);
+  box-shadow: 0 -2px 0 0 var(--gate-edge);
+}
+.pf-v5-c-login__main {
+  z-index: 1;
+  grid-area: leaves;
+  place-self: center;
+  width: min(100% - 36px, 27rem);
+  margin: 64px 0;
+  border: 1px solid var(--door-card-line);
+  border-radius: 6px;
+  background: var(--door-card);
+  color: var(--door-card-text);
+  box-shadow: 0 0 0 4px var(--gate-edge), 0 25px 50px -12px rgb(0 0 0 / 0.5);
+  --pf-v5-c-login__main-header--PaddingTop: 28px;
+}
+.pf-v5-c-login__main-header, .pf-v5-c-login__main-body { padding-inline: 32px; }
+@media (min-width: 768px) {
+  .pf-v5-c-login__main-header, .pf-v5-c-login__main-body { padding-inline: 48px; }
+}
+/* The title in the middle, and the choice of the language below it. */
+#keycloak-bg .pf-v5-c-login__main-header { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+.pf-v5-c-login__main-header-utilities { grid-area: auto; }
+#kc-page-title { font-family: var(--door-headings); font-size: min(1.75rem, 14vw); font-weight: 600; text-align: center; text-wrap: balance; overflow-wrap: anywhere; hyphens: auto; }
+
+#kc-header-wrapper::before {
+  content: "";
+  display: block;
+  height: var(--door-logo-height);
+  background: var(--door-logo) no-repeat center / contain;
+}
+/* The star above the name: an outline, cut out of its colour. An ornament, so it has no words, and it does not grow with the text. */
+#kc-header::before {
+  content: "";
+  display: block;
+  width: var(--door-star-size);
+  height: var(--door-star-size);
+  margin: 0 auto;
+  background: var(--door-star);
+  clip-path: polygon(evenodd,
+    50% 2.5%, 65.3% 31.5%, 97.5% 37%, 74.7% 60.5%, 79.4% 93%, 50% 78.5%, 20.6% 93%, 25.3% 60.5%, 2.5% 37%, 34.7% 31.5%, 50% 2.5%,
+    50% 16.4%, 61% 37.3%, 84.3% 41.3%, 67.8% 58.3%, 71.2% 81.7%, 50% 71.3%, 28.8% 81.7%, 32.2% 58.3%, 15.7% 41.3%, 39% 37.3%, 50% 16.4%);
+}
+.door-note {
+  margin-block-start: var(--pf-v5-global--spacer--md);
+  color: var(--pf-v5-global--Color--200);
+  font-size: var(--pf-v5-global--FontSize--sm);
+}
+.door-more { padding-block-start: 0; }
+
+/* Keycloak's hint beside a known e-mail address stands right of its button, even while hidden: a phone's page gets too wide. */
+.kc-login-tooltip .kc-tooltip-text { inset-block-start: 110%; inset-inline: auto 0; }
+.kc-login-tooltip .kc-tooltip-text::after { content: none; }
+/* A button whose words are longer than the card, at a large text size, breaks them instead of sticking out. */
+.pf-v5-c-button { white-space: normal; }
+.pf-v5-c-button.pf-m-block { padding-inline: 16px; }
+/* The name of an outside provider keeps its distance from the sign before it. */
+#kc-social-providers a.pf-v5-c-button { gap: 0.5rem; padding-inline: 0.5rem; }
+/* One code to a line: in two columns they run into each other. Two buttons that do not fit stand one below the other. */
+#kc-recovery-codes-list { columns: 1; }
+@media (max-width: 30rem) {
+  .pf-v5-c-form__actions { flex-wrap: wrap !important; }
+}
+/* Nothing of ours moves; who asks for less motion gets none of Keycloak's either. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { transition: none !important; animation: none !important; }
+}
+/* Who has colours of their own set keeps them: no gate behind the card then. */
+@media (forced-colors: active) {
+  .pf-v5-c-login__container::before { background: none; }
+  #kc-header::before { background: CanvasText; forced-color-adjust: none; }
+}

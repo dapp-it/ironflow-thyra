@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# The three scans of this repository on every push to main and every pull request: the secret scan, the
+# third-party texts and the sealed texts. The scanners are files of this repository (.github/scanners/), byte-equal copies of
+# Iron-Flow's, so the run needs no other tree. The token is read-only, nothing is cached or uploaded, and every action is pinned
+# to a commit; Iron-Flow's own workflows use the same pins.
+#
+# What CI cannot hold stays on the machine: the local secret values, the private words and the
+# sealed reference set. So here the secret scan runs with WQ_SCAN_CI=1 (patterns, keys, paths, packed files; it says which two
+# checks it left out and never says SCAN CLEAN), and the sealed scanner runs its self-test. The full scans run before every push,
+# on the machine, in .githooks/pre-push, which refuses the push without those three inputs.
+name: scans
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scans-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  scans:
+    name: scans
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: secret scan, over everything HEAD reaches (the root commit included); the scan tests itself first
+        env:
+          WQ_SCAN_CI: '1'
+        run: WQ_SCAN_REPO="$GITHUB_WORKSPACE" WQ_SCAN_RANGE=HEAD bash .github/scanners/secret-scan.sh
+      - name: third-party texts, over the checkout
+        if: ${{ !cancelled() }}
+        run: THIRD_PARTY_TEXTS_REPO="$GITHUB_WORKSPACE" node --test .github/scanners/third-party-texts.test.mjs
+      - name: sealed texts, the scanner's self-test (the set is never in CI; the pre-push hook scans with it)
+        if: ${{ !cancelled() }}
+        run: python3 -I .github/scanners/sealed-scan.py selftest

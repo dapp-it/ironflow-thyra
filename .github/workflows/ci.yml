@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: Apache-2.0
+# What GitHub runs on every pull request and every push to main:
+# - settings: the tests of the files (test/settings.test.mjs) and the file registry, on Node alone, no package. Red on a
+#   failed test, and on fewer passed tests than the floor. The live test (test/live.test.mjs) needs Docker, Keycloak's image
+#   and a browser and does not run here; README.md says how to run it.
+# - dignity: human dignity's scan, through omphalos's reusable workflow, called by the commit of an omphalos release.
+name: tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dignity:
+    name: dignity
+    uses: dapp-it/ironflow-omphalos/.github/workflows/dignity-scan.yml@812a6cba6f79a661aafeabb32dd81843f374d3ba # v2.1.0
+  settings:
+    name: settings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: The tests of the settings, at least the floor of them passed, none skipped
+        env:
+          FLOOR: '22'
+        run: |
+          case "$FLOOR" in ''|*[!0-9]*) echo "the floor '$FLOOR' is no number of tests"; exit 1;; esac
+          [ "$FLOOR" -ge 1 ] || { echo "a floor below one proves nothing"; exit 1; }
+          red=0
+          node --test --test-reporter=tap test/settings.test.mjs > tap.txt || red=1
+          passed=$({ grep -hE '^# pass [0-9]+$' tap.txt || true; } | awk '{ n += $3 } END { print n + 0 }')
+          failed=$({ grep -hE '^# fail [0-9]+$' tap.txt || true; } | awk '{ n += $3 } END { print n + 0 }')
+          skipped=$({ grep -hE '^# skipped [0-9]+$' tap.txt || true; } | awk '{ n += $3 } END { print n + 0 }')
+          [ "$red" -eq 0 ] || cat tap.txt
+          echo "passed $passed, failed $failed, skipped $skipped, floor $FLOOR"
+          [ "$red" -eq 0 ] && [ "$failed" -eq 0 ] && [ "$skipped" -eq 0 ] && [ "$passed" -ge "$FLOOR" ]
+      - name: Every file has its entry in the registry
+        run: node .github/registry/check.mjs

@@ -1,0 +1,17 @@
+Iron-Flow
+Copyright (c) Dapp-IT Solutions GmbH in der Gründung
+
+================================================================================
+Licensing
+================================================================================
+
+This repository is licensed under the Apache License 2.0. See LICENSE.
+
+================================================================================
+Third-party software
+================================================================================
+
+No third-party program or text is part of this repository. It holds settings,
+pages and documents for programs of others. Whoever starts it fetches those
+programs as container images from their own makers, and each stands under the
+licence of its maker. The README names them.

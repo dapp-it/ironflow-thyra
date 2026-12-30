@@ -1,0 +1,5 @@
+# Your own values, certificate and keys: never content.
+.env
+private/
+# Python's bytecode of the scanners.
+__pycache__/

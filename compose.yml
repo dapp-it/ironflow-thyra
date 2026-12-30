@@ -1,0 +1,157 @@
+# One Keycloak and its database, and nothing of ours but their settings. The values come from .env (see .env.example); a value that must be
+# declared and is not stops compose, by name. INSTALL.md says what each one is for.
+name: thyra
+
+x-door: &door
+  # Keycloak 26.8.4 and nothing added: `kc.sh build` is its own step for settings that are fixed before it starts. Done
+  # here, the running container needs no place to write programs. The digest is what is fetched; the tag is for the reader.
+  build: &build
+    dockerfile_inline: |
+      FROM quay.io/keycloak/keycloak:26.8@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+      ARG WITHOUT
+      # The vault reads a secret from a file, by name, at the moment it is needed.
+      ENV KC_DB=postgres KC_CACHE=local KC_VAULT=file KC_FEATURES_DISABLED=$$WITHOUT
+      RUN /opt/keycloak/bin/kc.sh build
+    args:
+      # The door that people reach has no administration at all; the desk (below) has it.
+      WITHOUT: admin,admin-api,impersonation,ciba,device-flow,kerberos,organization
+  # Keycloak reads the database's password from its environment only. It gets there from the file, inside the container, so
+  # `docker inspect` does not show it.
+  entrypoint: ["bash", "-c", 'KC_DB_PASSWORD="$$(cat /run/secrets/data-password)" exec /opt/keycloak/bin/kc.sh "$$@"', "kc.sh"]
+  command: ["start", "--optimized", "--import-realm"]
+  # The container calls itself by the public name, so the operator's tool inside it can check the certificate.
+  hostname: "${DOOR_HOST:?DOOR_HOST is not declared: the public host name, for ever part of every passkey}"
+  # 65534 is the user "nobody", who owns nothing on your computer. It is written here and no setting, so no slip makes it root. It reads
+  # the key files through the group 1000; INSTALL.md says how.
+  # The group is a number that owns nothing: the image would use the group of root, and Keycloak does not need it.
+  user: "65534:1000"
+  environment:
+    KC_HOSTNAME: "https://${DOOR_HOST:?DOOR_HOST is not declared: the public host name, for ever part of every passkey}${DOOR_PORT:+:${DOOR_PORT}}"
+    KC_HTTPS_CERTIFICATE_FILE: /run/secrets/certificate.pem
+    KC_HTTPS_CERTIFICATE_KEY_FILE: /run/secrets/certificate-key.pem
+    KC_VAULT_DIR: /run/secrets
+    # TLS to the database too, and only to the one that has this certificate.
+    KC_DB_URL: "jdbc:postgresql://data:5432/door?sslmode=verify-full&sslrootcert=/run/secrets/data-certificate.pem"
+    KC_DB_USERNAME: door
+    KC_DB_POOL_MAX_SIZE: "20"
+    # What realm/door-realm.json reads when the realm is made, at the first start and never again.
+    DOOR_HOST: "${DOOR_HOST}"
+    DOOR_NAME: "${DOOR_NAME:-${DOOR_HOST}}"
+    DOOR_NEW_PEOPLE: "${DOOR_NEW_PEOPLE:-false}"
+    DOOR_RECOVERY_CODES: "${DOOR_RECOVERY_CODES:-false}"
+    DOOR_GOOGLE: "${DOOR_GOOGLE_CLIENT_ID:+true}"
+    DOOR_GOOGLE_CLIENT_ID: "${DOOR_GOOGLE_CLIENT_ID:-}"
+    DOOR_APP: "${DOOR_APP_REDIRECT:+true}"
+    DOOR_APP_REDIRECT: "${DOOR_APP_REDIRECT:-}"
+  labels:
+    # With a client id and no secret file, compose stops, by name.
+    door.google-secret: "${DOOR_GOOGLE_CLIENT_ID:+${DOOR_GOOGLE_SECRET:?DOOR_GOOGLE_SECRET is not declared: the file with the secret Google gave you}}"
+  secrets:
+    - {source: certificate, target: certificate.pem}
+    - {source: certificate-key, target: certificate-key.pem}
+    # Keycloak's vault looks for <realm>_<name>.
+    - {source: google, target: door_google}
+    - {source: data-certificate, target: data-certificate.pem}
+    - {source: data-password, target: data-password}
+  networks: [default, data]
+  depends_on:
+    data: {condition: service_healthy}
+  volumes:
+    - ./realm/door-realm.json:/opt/keycloak/data/import/door-realm.json:ro
+    - ./theme:/opt/keycloak/themes/door:ro
+  read_only: true
+  # Keycloak keeps nothing on disk: everything that stays is in the database.
+  tmpfs: ["/tmp:mode=1777,size=128m", "/opt/keycloak/data:mode=1777,size=64m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  mem_limit: 1280m
+  memswap_limit: 1280m
+  pids_limit: 400
+  healthcheck:
+    # The port opens when Keycloak has finished starting. The image has no program that could ask over TLS.
+    test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8443"]
+    interval: 15s
+    timeout: 5s
+    retries: 4
+    start_period: 120s
+  logging: {driver: local, options: {max-size: 10m, max-file: "3"}}
+
+services:
+  door:
+    <<: *door
+    restart: unless-stopped
+    ports: ["${DOOR_ADDRESS:-127.0.0.1}:${DOOR_PORT:-443}:8443"]   # Wider than loopback: only when the operator sets DOOR_ADDRESS, for browsers on the network
+
+  # The operator's desk: the same Keycloak on the same data, with its administration, on this computer only. Each
+  # of the two keeps in memory what it has read, so the door is closed while the desk is open.
+  desk:
+    <<: *door
+    profiles: [desk]
+    build:
+      <<: *build
+      args:
+        WITHOUT: impersonation,ciba,device-flow,kerberos,organization
+    ports: ["127.0.0.1:${DOOR_PORT:-443}:8443"]
+
+  # Where everything is kept: PostgreSQL 18.6 as its makers ship it, but for one number. It has no port on this computer, its network leads
+  # nowhere else, and it speaks TLS only.
+  data:
+    build:
+      # The image's user "postgres" gets the number this container runs as. So the database can ask the system who is at its
+      # local door (data/pg_hba.conf), and lets in that user and nobody else.
+      dockerfile_inline: |
+        FROM postgres:18.6@sha256:e3d24f6906d0760bf4da0dae872415391ededefad23fd471c47dc53b0ddf3c42
+        RUN userdel nobody && usermod --uid 65534 postgres
+    # PostgreSQL takes a key only from a file of its own user, and the file on your disk may be another's. So it gets a copy, in memory.
+    entrypoint: ["bash", "-c", 'install -m 600 /run/secrets/key.pem /tmp/key.pem && exec docker-entrypoint.sh "$$@"', "docker-entrypoint.sh"]
+    command: ["postgres", "-c", "ssl=on", "-c", "ssl_min_protocol_version=TLSv1.3", "-c", "ssl_cert_file=/run/secrets/certificate.pem",
+      "-c", "ssl_key_file=/tmp/key.pem", "-c", "hba_file=/etc/door/pg_hba.conf"]
+    restart: unless-stopped
+    user: "65534:1000"
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/password
+    secrets:
+      - {source: data-certificate, target: certificate.pem}
+      - {source: data-key, target: key.pem}
+      - {source: data-password, target: password}
+    networks: [data]
+    volumes:
+      - data:/var/lib/postgresql
+      - ./data/pg_hba.conf:/etc/door/pg_hba.conf:ro
+      - ./data/first-start.sql:/docker-entrypoint-initdb.d/first-start.sql:ro
+    read_only: true
+    tmpfs: ["/tmp:mode=1777,size=64m", "/var/run/postgresql:mode=1777,size=1m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 100
+    healthcheck:
+      # The port opens only after the first start's work is done.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5432"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    logging: {driver: local, options: {max-size: 10m, max-file: "3"}}
+
+networks:
+  data:
+    internal: true
+
+volumes:
+  data:
+
+secrets:
+  certificate:
+    file: "${DOOR_CERTIFICATE:?DOOR_CERTIFICATE is not declared: the file with the certificate and its chain}"
+  certificate-key:
+    file: "${DOOR_CERTIFICATE_KEY:?DOOR_CERTIFICATE_KEY is not declared: the file with the key of the certificate}"
+  google:
+    file: "${DOOR_GOOGLE_SECRET:-/dev/null}"
+  data-certificate:
+    file: "${DOOR_DATA_FILES:?DOOR_DATA_FILES is not declared: the folder with the database's certificate, key and password}/certificate.pem"
+  data-key:
+    file: "${DOOR_DATA_FILES}/key.pem"
+  data-password:
+    file: "${DOOR_DATA_FILES}/password"
