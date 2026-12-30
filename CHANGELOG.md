@@ -2,6 +2,12 @@
 
 What each version brings, newest first. A version is released when its signed tag `v<version>` is in this repository.
 
+## 1.0.1
+
+- **Bringing a copy back works after an update too.** What a newer version had added stood in its way, and nothing was
+  brought back. The commands in INSTALL.md make a new database of the copy and put it in place of the old one only when that
+  worked, so a broken copy changes nothing (#2).
+
 ## 1.0.0
 
 The first release, a sign-in page for your applications, without passwords:

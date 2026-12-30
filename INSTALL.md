@@ -233,17 +233,21 @@ and keep it on another computer; the door may stay open meanwhile:
 It holds everybody's e-mail address and the keys that sign every token. Keep it as you keep the key of your house.
 
 **Back from the copy**, on this computer or on a new one with the same host name and the same version of this repository.
-It replaces what is there. On a new computer do steps 1 and 2 above first:
+It replaces what is there, also what a newer version added since; if the copy cannot be read, it says so and what is there stays.
+On a new computer do steps 1 and 2 above first:
 
 ```bash
 docker compose stop door
 docker compose up -d --wait data
-docker compose exec -T data psql -U postgres -d door -q -1 -v ON_ERROR_STOP=1 < private/copy.sql
-docker compose up -d --wait door
+docker compose exec -T data psql -U postgres -q -c 'drop database if exists door_copy' -c 'create database door_copy owner door'
+docker compose exec -T data psql -U postgres -d door_copy -q -1 -v ON_ERROR_STOP=1 < private/copy.sql \
+  && docker compose exec -T data psql -U postgres -q -c 'drop database door with (force)' -c 'alter database door_copy rename to door'
+docker compose up -d --build --wait door
 ```
 
 **Update.** Nothing updates itself. A newer version of this repository names a newer Keycloak: copy the data,
 `git pull`, `docker compose up -d --build --wait door`. Keycloak changes the data for the new version, and there is no way
-back but your copy. The database stays PostgreSQL 18 until a release says otherwise and says how.
+back but your copy: `git checkout` the version you came from, for example `v1.0.0`, and bring the copy back with the commands
+above, not with those of the older page. The database stays PostgreSQL 18 until a release says otherwise and says how.
 
 **Take away.** `docker compose down --volumes` removes the door and **every account**. The files in `private/` are yours to delete.

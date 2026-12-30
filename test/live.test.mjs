@@ -56,6 +56,13 @@ const ask = (url, { method = "GET", form, json, headers = {} } = {}) => new Prom
   request.end(body);
 });
 
+/** The commands of a page as they stand there: the first block of them after a place in its text. */
+function commands(page, place) {
+  const text = readFileSync(join(ROOT, page), "utf8"), at = text.indexOf(place);
+  assert.ok(at >= 0, `${page} says no more: ${place}`);
+  return text.slice(at).match(/^```bash\n([\s\S]*?)^```$/m)[1];
+}
+
 /** A door of its own data, started as INSTALL.md says. */
 function door(project, declared) {
   const env = join(work, `${project}.env`);
@@ -81,7 +88,17 @@ function door(project, declared) {
   const at = {
     compose,
     open: async () => { compose("up", "-d", "--pull", "never", "door"); await answers(); },
+    answers,
     logs: () => compose("logs", "--no-color"),
+    /** What the database holds, one row a line. */
+    query: (text, name = "door") => compose("exec", "-T", "data", "psql", "-U", "postgres", "-d", name, "-v", "ON_ERROR_STOP=1", "-Atc", text).trim(),
+    /** Types a page's commands into a shell, in a folder that has a private/ as the page's reader has. `docker compose` means this door. */
+    type: (text) => {
+      mkdirSync(join(work, "private"), { recursive: true });
+      const shell = 'docker() { if [ "$1" = compose ]; then shift; set -- "${HERE[@]}" "$@"; fi; command docker "$@"; }';
+      const quoted = here([]).map((one) => `'${one}'`).join(" ");
+      return run("bash", ["-c", `HERE=(${quoted})\n${shell}\n${text}`], { env: clean, cwd: work });
+    },
     kcadm,
     /** The same without holding this process: it has a letter to receive meanwhile. */
     kcadmWaiting: (...args) => promisify(execFile)("docker", here(manage(args)), { env: clean }),
@@ -820,16 +837,32 @@ describe("the door with everything declared", options, () => {
     await fresh.context.close();
   });
 
-  test("the data is copied, lost, and brought back with the commands of the install page: the same person with the same passkey", async () => {
-    const copy = at.compose("exec", "-T", "data", "pg_dump", "-U", "postgres", "--clean", "--if-exists", "door");
+  test("the data is copied and brought back with the commands of the install page: after a loss, after an update that changed it, and never by a broken copy", async () => {
+    const [copy, back] = [commands("INSTALL.md", "**Copy.**"), commands("INSTALL.md", "**Back from the copy**")];
+    const typed = (text) => { const done = at.type(text); assert.equal(done.status, 0, `${text}\n${done.stdout}\n${done.stderr}`); };
+    const comesIn = async () => {
+      await at.answers();
+      await owner.context.clearCookies();
+      await start(owner);
+      await press(owner.page, signInButton(owner.page));
+      assert.equal((await claims(owner)).sub, sub);
+    };
+    typed(copy);
+    // Lost: another computer, or a disk that died.
     at.compose("down", "--volumes");
-    at.compose("up", "-d", "--wait", "--pull", "never", "data");
-    must("docker", ["exec", "-i", "door-test-2-data-1", "psql", "-U", "postgres", "-d", "door", "-q", "-1", "-v", "ON_ERROR_STOP=1"], { input: copy });
-    await at.open();
-    await owner.context.clearCookies();
-    await start(owner);
-    await press(owner.page, signInButton(owner.page));
-    assert.equal((await claims(owner)).sub, sub);
+    typed(back);
+    await comesIn();
+    // A newer Keycloak adds tables, and they hold on to the old ones: the copy knows nothing of them.
+    at.query("create table newer_feature(id varchar(36) primary key, realm_id varchar(36) references realm(id)); alter table newer_feature owner to door");
+    typed(back);
+    assert.equal(at.query("select count(*) from pg_tables where tablename = 'newer_feature'"), "0", "what the newer version added is gone");
+    await comesIn();
+    // A copy that broke off or is none: what is there stays.
+    const kept = join(work, "private/copy.sql"), whole = readFileSync(kept);
+    writeFileSync(kept, `${whole.subarray(0, whole.length / 2)}\nthis is no SQL;\n`);
+    at.type(back);
+    writeFileSync(kept, whole);
+    await comesIn();
   });
 
   test("the operator closes the door to new people and allows recovery codes, with the commands of the install page", async () => {

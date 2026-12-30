@@ -235,17 +235,21 @@ etwas geändert hat, eine Kopie, und bewahren Sie sie auf einem anderen Computer
 Darin stehen die E-Mail-Adressen aller und die Schlüssel, die jedes Token unterschreiben. Verwahren Sie es wie Ihren Hausschlüssel.
 
 **Zurück von der Kopie**, auf diesem Computer oder auf einem neuen mit demselben Hostnamen und derselben Fassung dieses
-Repositorys. Was da ist, wird ersetzt. Auf einem neuen Computer kommen zuerst die Schritte 1 und 2 von oben:
+Repositorys. Was da ist, wird ersetzt, auch was eine neuere Fassung seither dazugelegt hat; lässt sich die Kopie nicht lesen, sagt
+es das, und was da ist, bleibt. Auf einem neuen Computer kommen zuerst die Schritte 1 und 2 von oben:
 
 ```bash
 docker compose stop door
 docker compose up -d --wait data
-docker compose exec -T data psql -U postgres -d door -q -1 -v ON_ERROR_STOP=1 < private/copy.sql
-docker compose up -d --wait door
+docker compose exec -T data psql -U postgres -q -c 'drop database if exists door_copy' -c 'create database door_copy owner door'
+docker compose exec -T data psql -U postgres -d door_copy -q -1 -v ON_ERROR_STOP=1 < private/copy.sql \
+  && docker compose exec -T data psql -U postgres -q -c 'drop database door with (force)' -c 'alter database door_copy rename to door'
+docker compose up -d --build --wait door
 ```
 
 **Erneuern.** Nichts erneuert sich von selbst. Eine neuere Fassung dieses Repositorys nennt ein neueres Keycloak: Kopieren Sie die
 Daten, dann `git pull` und `docker compose up -d --build --wait door`. Keycloak stellt die Daten auf die neue Fassung um, und zurück
-führt nur Ihre Kopie. Die Datenbank bleibt PostgreSQL 18, bis eine Veröffentlichung etwas anderes sagt und dazu, wie.
+führt nur Ihre Kopie: Holen Sie mit `git checkout` die Fassung, von der Sie kamen, zum Beispiel `v1.0.0`, und spielen Sie die Kopie mit
+den Befehlen von oben zurück, nicht mit denen der älteren Seite. Die Datenbank bleibt PostgreSQL 18, bis eine Veröffentlichung etwas anderes sagt und dazu, wie.
 
 **Wegnehmen.** `docker compose down --volumes` entfernt die Tür und **alle Konten**. Die Dateien in `private/` löschen Sie selbst.
