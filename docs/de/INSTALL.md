@@ -215,8 +215,12 @@ kc delete users/THE-ID/credentials/THE-KEYS-ID -r door
    `/realms/door/account` eine Liste von Codes machen. Das ist Ihre Entscheidung: Ein Code lässt jeden hinein, der ihn hat und die
    E-Mail-Adresse kennt, ganz ohne Gerät, und er lässt sich auf einer falschen Seite eintippen. **Sind sie an, kann jeder sehen,
    ob eine E-Mail-Adresse hier ein Konto hat.** Die Anmeldeseite fragt dann zuerst nach dieser Adresse, der Passkey steht darunter:
-   Keycloak ordnet es so. Die Sprache wählt man auf dieser Seite: Auf der Seite, die nach dem Code fragt, führt die Wahl zum
-   Passkey. Später, am Schreibtisch:
+   Keycloak ordnet es so. Wer einen Passkey hat, wird nach der Adresse nach diesem gefragt und findet den Code hinter „Anderer
+   Weg“. Die Sprache wählt man auf der ersten Seite: Auf der Seite, die nach dem Code fragt, führt die Wahl zum Passkey.
+
+   Später, am Schreibtisch. **Eine Tür, die zuerst mit 1.0.0 gestartet wurde, braucht vorher
+   [ihre Reparatur](../../CHANGELOG.md#repair-a-door-first-started-with-100)** (englisch), gleich welche Version jetzt läuft: Sind
+   Codes an, lassen die Schritte, mit denen sie angelegt wurde, Fremde hinein.
 
 ```bash
 kc update realms/door -s 'browserFlow=sign in, recovery codes true'
@@ -246,6 +250,9 @@ docker compose exec -T data psql -U postgres -d door_copy -q -1 -v ON_ERROR_STOP
   && docker compose exec -T data psql -U postgres -q -c 'drop database door with (force)' -c 'alter database door_copy rename to door'
 docker compose up -d --build --wait door
 ```
+
+Eine Kopie bringt auch die Schritte der Anmeldung zurück: Eine, die mit 1.0.0 gemacht wurde, braucht danach wieder
+[die Reparatur](../../CHANGELOG.md#repair-a-door-first-started-with-100) (englisch).
 
 **Erneuern.** Nichts erneuert sich von selbst. Eine neuere Fassung dieses Repositorys nennt ein neueres Keycloak: Kopieren Sie die
 Daten, dann `git pull` und `docker compose up -d --build --wait door`. Keycloak stellt die Daten auf die neue Fassung um, und zurück

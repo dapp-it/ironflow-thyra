@@ -38,7 +38,7 @@ jobs:
           node-version: '22'
       - name: The tests of the settings, at least the floor of them passed, none skipped
         env:
-          FLOOR: '22'
+          FLOOR: '23'
         run: |
           case "$FLOOR" in ''|*[!0-9]*) echo "the floor '$FLOOR' is no number of tests"; exit 1;; esac
           [ "$FLOOR" -ge 1 ] || { echo "a floor below one proves nothing"; exit 1; }

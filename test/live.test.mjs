@@ -64,14 +64,15 @@ function commands(page, place) {
 }
 
 /** A door of its own data, started as INSTALL.md says. */
-function door(project, declared) {
+function door(project, declared, realm = join(ROOT, "realm/door-realm.json")) {
   const env = join(work, `${project}.env`);
   const all = { DOOR_HOST: HOST, DOOR_PORT: PORT, DOOR_CERTIFICATE: join(work, "cert.pem"),
     DOOR_CERTIFICATE_KEY: join(work, "key.pem"), DOOR_DATA_FILES: join(work, "data"), ...declared };
   writeFileSync(env, Object.entries(all).map(([key, value]) => `${key}=${value}\n`).join(""));
   // For the test alone: Keycloak trusts the test's certificate when it calls the stand-in, and finds the test's mail server.
   const extra = join(work, "extra.yml");
-  const more = `    extra_hosts: ["mail.localhost:host-gateway"]\n    environment: {KC_TRUSTSTORE_PATHS: /run/secrets/certificate.pem}\n`;
+  const more = `    extra_hosts: ["mail.localhost:host-gateway"]\n    environment: {KC_TRUSTSTORE_PATHS: /run/secrets/certificate.pem}\n`
+    + `    volumes: ["${realm}:/opt/keycloak/data/import/door-realm.json:ro"]\n`;
   writeFileSync(extra, `services:\n  door:\n${more}  desk:\n${more}`);
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("DOOR_")));
   const here = (args) => ["compose", "-p", project, "--env-file", env, "-f", join(ROOT, "compose.yml"), "-f", extra, ...args];
@@ -85,23 +86,31 @@ function door(project, declared) {
   };
   const manage = (args) => ["exec", "-T", "desk", "/opt/keycloak/bin/kcadm.sh", ...args, "--config", "/tmp/kcadm.config"];
   const kcadm = (...args) => compose(...manage(args));
+  /** What the database holds, one row a line. */
+  const query = (text) => compose("exec", "-T", "data", "psql", "-U", "postgres", "-d", "door", "-v", "ON_ERROR_STOP=1", "-Atc", text).trim();
   const at = {
     compose,
     open: async () => { compose("up", "-d", "--pull", "never", "door"); await answers(); },
     answers,
     logs: () => compose("logs", "--no-color"),
-    /** What the database holds, one row a line. */
-    query: (text, name = "door") => compose("exec", "-T", "data", "psql", "-U", "postgres", "-d", name, "-v", "ON_ERROR_STOP=1", "-Atc", text).trim(),
+    query,
+    /** What somebody can prove themself with in the realm `door`: the kinds, in one line. The stand-in for an outside provider knows the same addresses. */
+    held: (email) => query(`select string_agg(c.type, ' ' order by c.type) from user_entity u join realm r on r.id = u.realm_id and r.name = 'door' join credential c on c.user_id = u.id where u.email = '${email}'`),
     /** Types a page's commands into a shell, in a folder that has a private/ as the page's reader has. `docker compose` means this door. */
     type: (text) => {
       mkdirSync(join(work, "private"), { recursive: true });
       const shell = 'docker() { if [ "$1" = compose ]; then shift; set -- "${HERE[@]}" "$@"; fi; command docker "$@"; }';
       const quoted = here([]).map((one) => `'${one}'`).join(" ");
-      return run("bash", ["-c", `HERE=(${quoted})\n${shell}\n${text}`], { env: clean, cwd: work });
+      const kc = commands("INSTALL.md", "## The operator's desk").match(/^kc\(\) .*$/m)[0];
+      return run("bash", ["-c", `HERE=(${quoted})\n${shell}\n${kc}\n${text}`], { env: clean, cwd: work });
     },
     kcadm,
     /** The same without holding this process: it has a letter to receive meanwhile. */
     kcadmWaiting: (...args) => promisify(execFile)("docker", here(manage(args)), { env: clean }),
+    /** How much the realm `door` keeps for somebody: their sessions (offline_user_session), what is joined to them from outside (federated_identity). */
+    of: (email, table) => query(`select count(*) from ${table} t join user_entity u on u.id = t.user_id join realm r on r.id = u.realm_id and r.name = 'door' where u.email = '${email}'`),
+    /** All that is there for somebody afterwards. A refused try changes none of it. */
+    state: (email) => ({ holds: at.held(email), joined: at.of(email, "federated_identity"), sessions: at.of(email, "offline_user_session") }),
     /** The operator's desk: door shut, desk open, a manager for the time of the work and gone after it. */
     desk: async (doing) => {
       compose("stop", "door");
@@ -201,6 +210,66 @@ async function speak(me, language) {
 async function insist(me, language) {
   await speak(me, language === "de" ? "en" : "de");
   await speak(me, language);
+}
+/** The page with recovery codes on asks for the address first: somebody types one and goes on. */
+async function typeAddress(me, email) {
+  // The browser offers a passkey it holds by itself; whoever types is quicker than that.
+  const offers = (enabled) => me.cdp.send("WebAuthn.setAutomaticPresenceSimulation", { authenticatorId: me.authenticator, enabled });
+  await offers(false);
+  await start(me);
+  await me.page.locator("#username").fill(email);
+  const answer = me.page.waitForResponse((one) => one.request().method() === "POST" && one.url().includes("/login-actions/"));
+  await me.page.locator("#kc-login").click();
+  await answer;
+  await offers(true);
+  await pause(1000);
+  await me.page.waitForLoadState();
+}
+/** Their passkey on that page or on the next one. Beside an address the browser offers it by itself, so the page may be gone before the click. */
+async function usePasskey(me) {
+  for (let left = 20; left > 0 && await signInButton(me.page).count().catch(() => 0); left--) {
+    await signInButton(me.page).click({ timeout: 1000 }).catch(() => {});
+    await pause(500);
+  }
+}
+/** Somebody who gave their address and closed the page where the passkey is made: an account with nothing to prove. */
+async function giveUp(email) {
+  const closed = await person();
+  await start(closed);
+  await closed.page.locator("#kc-registration a").click();
+  await closed.page.locator("#email").fill(email);
+  await closed.page.locator("#kc-register-form input[type=submit]").click();
+  await closed.page.locator("#registerWebAuthn").waitFor();
+  await closed.context.close();
+}
+/** Somebody with an account of their own, whose key is known here and no longer in their device: no browser offers it by itself. */
+async function stranger(email) {
+  const thief = await person();
+  await register(thief, email);
+  const [key] = await thief.keys();
+  await thief.cdp.send("WebAuthn.clearCredentials", { authenticatorId: thief.authenticator });
+  await thief.context.clearCookies();
+  return { thief, key };
+}
+/** Recovery codes, made by somebody who is in or comes in with their passkey: the codes. */
+async function makeCodes(me) {
+  await start(me, { kc_action: "CONFIGURE_RECOVERY_AUTHN_CODES" });
+  await usePasskey(me);
+  await me.page.locator("#kcRecoveryCodesConfirmationCheck").waitFor();
+  return codesShown(me);
+}
+/** From the page that comes after the address to the one that asks for a code. */
+async function askForCode(me) {
+  if (!await me.page.locator("#recoveryCodeInput").count()) {
+    if (await me.page.locator("#try-another-way").count()) await me.page.locator("#try-another-way").click();
+    await me.page.getByRole("button", { name: /Recovery|Wiederherstellung/i }).click();
+  }
+  await me.page.locator("#recoveryCodeInput").waitFor();
+}
+const codesShown = async (me) => (await me.page.locator("#kc-recovery-codes-list li").allInnerTexts()).map((one) => one.replace(/^\s*\d+[.:]\s*/, "").replace(/\W/g, ""));
+async function keepCodes(me) {
+  await me.page.locator("#kcRecoveryCodesConfirmationCheck").check();
+  await me.page.locator("#saveRecoveryAuthnCodesBtn").click();
 }
 const signInButton = (page) => page.locator("#authenticateWebAuthnButton");
 /** What the page says, for the test's own output: one line. */
@@ -614,6 +683,8 @@ describe("the door as it comes, nothing more declared than it must be", options,
       assert.equal(new URL(thief.page.url()).searchParams.has("code"), false, email);
       await thief.context.close();
     }
+    assert.deepEqual([at.held(guest), at.held("unfinished@example.org"), at.query("select count(*) from federated_identity"), at.of("unfinished@example.org", "offline_user_session")],
+      ["webauthn-passwordless", "", "0", "0"]);
   });
 
   test("Keycloak's log holds no password, no key and no letter", () => {
@@ -905,7 +976,9 @@ describe("the door with everything declared", options, () => {
     await insist(german, "de");
     await german.page.locator("#username").fill(resident);
     await german.page.locator("#kc-login").click();
-    await german.page.locator("#recoveryCodeInput").waitFor();
+    await german.page.locator("#try-another-way").waitFor();
+    await look(german, "after-the-address-de");
+    await askForCode(german);
     await look(german, "recovery-code-de");
     await german.context.close();
     const elsewhere = await person();
@@ -914,11 +987,302 @@ describe("the door with everything declared", options, () => {
     await look(elsewhere, "sign-in-with-codes-en");
     await elsewhere.page.locator("#username").fill(resident);
     await elsewhere.page.locator("#kc-login").click();
-    await elsewhere.page.locator("#recoveryCodeInput").waitFor();
+    await elsewhere.page.locator("#try-another-way").waitFor();
+    await look(elsewhere, "after-the-address-en");
+    await elsewhere.page.locator("#try-another-way").click();
+    await look(elsewhere, "another-way-en");
+    await askForCode(elsewhere);
     await look(elsewhere, "recovery-code-en");
     await elsewhere.page.locator("#recoveryCodeInput").fill(codes[0]);
     await elsewhere.page.locator("#kc-login").click();
     assert.equal((await claims(elsewhere)).sub, sub);
     await elsewhere.context.close();
+  });
+});
+
+/** The realm file of 1.0.0: the code stood REQUIRED right behind the name. A door keeps what it was made with, whatever version runs it later. */
+function realmOf100() {
+  const realm = JSON.parse(readFileSync(join(ROOT, "realm/door-realm.json"), "utf8")), flows = realm.authenticationFlows;
+  const within = (alias) => flows.find((one) => one.alias === alias).authenticationExecutions.filter((one) => one.authenticatorFlow)
+    .flatMap((one) => [one.flowAlias, ...within(one.flowAlias)]);
+  const gone = new Set(within("name and recovery code"));
+  realm.authenticationFlows = flows.filter((one) => !gone.has(one.alias));
+  flows.find((one) => one.alias === "name and recovery code").authenticationExecutions = ["auth-username-form", "auth-recovery-authn-code-form"]
+    .map((authenticator, at) => ({ authenticator, authenticatorFlow: false, requirement: "REQUIRED", priority: 10 * (at + 1) }));
+  realm.authenticatorConfig = [];
+  const file = join(work, "realm-of-1.0.0.json");
+  writeFileSync(file, JSON.stringify(realm), { mode: 0o644 });
+  return file;
+}
+
+let madeNew;   // the steps of a sign-in with codes, in a door made by this version
+for (const [name, old, first] of [["on before the first start", false, true], ["switched on later", false, false],
+  ["on before the first start, in a door 1.0.0 made, repaired", true, true], ["switched on later, in a door 1.0.0 made, repaired", true, false]]) {
+  describe(`recovery codes ${name}`, options, () => {
+    const [keyed, bare, coded, robbed] = ["keyed", "bare", "coded", "robbed"].map((one) => `${one}@example.org`);
+    const works = (text) => { const done = at.type(text); assert.equal(done.status, 0, `${text}\n${done.stdout}\n${done.stderr}`); return done.stdout; };
+    const proofs = () => at.query("select u.email, c.id, c.type, md5(c.secret_data || c.credential_data) from user_entity u join realm r on r.id = u.realm_id and r.name = 'door' join credential c on c.user_id = u.id order by 1, 3");
+    let at, me, sub, codes, had, robber, stolen;   // `had`: somebody with a passkey and codes from before the repair
+    before(async () => {
+      if (!LIVE) return;
+      at = door("door-test-1", { DOOR_NEW_PEOPLE: "true", DOOR_APP_REDIRECT: APP, DOOR_RECOVERY_CODES: String(first) }, old ? realmOf100() : undefined);
+      at.remove();
+      await at.open();
+      me = await person();
+      sub = (await register(me, keyed)).sub;
+      await giveUp(bare);
+      if (old && first) {
+        had = await person();
+        had.sub = (await register(had, coded)).sub;
+        had.codes = await makeCodes(had);
+        await keepCodes(had);
+        await claims(had);
+        // The hole the repair is for: without it these tests would prove nothing.
+        const owner = await person();
+        await register(owner, robbed);
+        await owner.context.close();
+        robber = await person();
+        await typeAddress(robber, robbed);
+        stolen = await codesShown(robber);
+        await keepCodes(robber);
+        assert.equal((await claims(robber)).preferred_username, robbed, "1.0.0 lets the thief in");
+        await start(robber, { kc_action: "webauthn-register-passwordless" });
+        await press(robber.page, "#registerWebAuthn");
+        assert.equal((await claims(robber)).preferred_username, robbed);
+      }
+      if (!old && first) return;
+      const before_ = proofs();
+      await at.desk(async () => {
+        if (old) {
+          const repair = commands("CHANGELOG.md", "### Repair a door first started with 1.0.0");
+          // Where the tool is not signed in, or `set -e` has no hold because more follows, the repair must not call the door repaired.
+          const nobody = at.type(`kc() { docker compose exec -T desk /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/nobody.config; }\n{ ${repair}} && true`);
+          assert.equal(nobody.status, 1, nobody.stdout);
+          assert.match(nobody.stdout, /^Not repaired/);
+          assert.match(works(repair), /^Repaired\.$/m);
+          assert.match(works(repair), /repaired already/, "typed twice");
+        }
+        if (!first) works(commands("INSTALL.md", "**Recovery codes** are off."));
+      });
+      assert.equal(proofs(), before_, "everybody keeps their passkeys and codes");
+    });
+    after(async () => { for (const one of [me, had, robber]) await one?.context.close(); at?.remove(); });
+
+    for (const [email, who] of [[keyed, "a passkey and no codes"], [bare, "neither a passkey nor codes"]]) {
+      test(`the address alone is refused, for somebody with ${who}`, async (t) => {
+        const { thief, key } = await stranger(`thief-of-${email}`);
+        const before_ = at.state(email);
+        const nothing = async (after) => {
+          t.diagnostic(`after ${after}, told: ${(await told(thief.page).catch(() => thief.page.url())).slice(0, 160)}`);
+          assert.equal(await thief.page.locator("#saveRecoveryAuthnCodesBtn, #registerWebAuthn").count(), 0, `after ${after} the thief may make codes or a key`);
+          assert.equal(thief.code, null, `after ${after} the thief is in`);
+        };
+        await typeAddress(thief, email);
+        await nothing("the address");
+        if (await signInButton(thief.page).count()) {
+          await forge(thief.page, key);
+          await nothing("the key of another account");
+        }
+        await typeAddress(thief, email);
+        if (await thief.page.locator("#try-another-way").count()) {
+          await thief.page.locator("#try-another-way").click();
+          await pause(1000);
+          await nothing("another way");
+          assert.equal(await thief.page.getByText(/recovery/i).count(), 0, "there are no codes, and none are offered");
+        }
+        assert.equal(await isIn(thief), null);
+        assert.deepEqual(at.state(email), before_);
+        await thief.context.close();
+      });
+    }
+
+    test("a passkey is enough for somebody without codes: nobody is made to make some", async () => {
+      for (const how of [start, (one) => typeAddress(one, keyed)]) {
+        await me.context.clearCookies();
+        await how(me);
+        await usePasskey(me);
+        assert.equal((await claims(me)).sub, sub);
+      }
+      assert.equal(at.held(keyed), "webauthn-passwordless");
+    });
+
+    test("a passkey is enough for somebody with codes: they are not asked for one", async () => {
+      codes = await makeCodes(me);
+      await keepCodes(me);
+      assert.equal((await claims(me)).sub, sub);
+      assert.equal(at.held(keyed), "recovery-authn-codes webauthn-passwordless");
+      for (const how of [start, (one) => typeAddress(one, keyed)]) {
+        await me.context.clearCookies();
+        await how(me);
+        await usePasskey(me);
+        assert.equal((await claims(me)).sub, sub);
+      }
+    });
+
+    const comeWithCode = async (one, email, code) => {
+      await one.context.clearCookies();
+      await typeAddress(one, email);
+      await askForCode(one);
+      await one.page.locator("#recoveryCodeInput").fill(code);
+      const answer = one.page.waitForResponse((page) => page.request().method() === "POST" && page.url().includes("/login-actions/"));
+      await one.page.locator("#kc-login").click();
+      await answer;
+      await pause(1000);
+    };
+    test("the address and a code: a wrong one is refused, a valid one lets its person in, and the same one is refused after that", async () => {
+      const elsewhere = await person();
+      for (const [which, code] of [["wrong", "WRNG00000000"], ["valid", codes?.[0]], ["used", codes?.[0]]]) {
+        const before_ = at.state(keyed);
+        await comeWithCode(elsewhere, keyed, code);
+        if (which === "valid") { assert.equal((await claims(elsewhere)).sub, sub); continue; }
+        assert.equal(elsewhere.code, null, which);
+        assert.equal(await elsewhere.page.locator("#recoveryCodeInput").count(), 1, `${which}: asked again`);
+        assert.equal(await isIn(elsewhere), null, which);
+        assert.deepEqual(at.state(keyed), before_, which);
+      }
+      await elsewhere.context.close();
+    });
+
+    if (old && first) test("passkeys and codes from before the repair still open the door", async () => {
+      await had.context.clearCookies();
+      await start(had);
+      await usePasskey(had);
+      assert.equal((await claims(had)).sub, had.sub);
+      const elsewhere = await person();
+      await comeWithCode(elsewhere, coded, had.codes[0]);
+      assert.equal((await claims(elsewhere)).sub, had.sub);
+      await elsewhere.context.close();
+    });
+
+    if (old && first) test("so does what a thief made, until the operator finds it and takes it away: then nothing of theirs is left", async () => {
+      assert.equal((await isIn(robber))?.preferred_username, robbed, "the thief's session outlives the repair");
+      await robber.context.clearCookies();
+      await start(robber);
+      await usePasskey(robber);
+      assert.equal((await claims(robber)).preferred_username, robbed, "their passkey does");
+      const again = await person();
+      await comeWithCode(again, robbed, stolen[0]);
+      assert.equal((await claims(again)).preferred_username, robbed, "their codes do");
+      const theirs = at.query(`select u.id, c.id from user_entity u join credential c on c.user_id = u.id where u.email = '${robbed}' order by c.created_date offset 1`).split("\n").map((row) => row.split("|"));
+      assert.equal(theirs.length, 2, "codes and a passkey beside the owner's own");
+      const [proofs, events, sessions] = ["Every passkey and every list of codes", "What was made, removed or joined", "Who is signed in, since when"].map((place) => works(commands("CHANGELOG.md", place)));
+      for (const one of theirs.flat()) assert.ok(proofs.includes(one), `${one} is not in the list\n${proofs}`);
+      for (const kind of ["recovery-authn-codes", "webauthn-passwordless"]) assert.match(events, new RegExp(`${robbed} +\\| UPDATE_CREDENTIAL +\\| ${kind}`));
+      assert.ok(sessions.includes(robbed), sessions);
+      const [proof] = commands("CHANGELOG.md", "Take away at the desk what its person does not know").split("\n"), [one, all] = commands("CHANGELOG.md", "Then end the sessions").split("\n");
+      await at.desk(async () => {
+        for (const [id, key] of theirs) works(proof.replace("THE-ID", id).replace("THE-KEYS-ID", key));
+        works(one.replace("THE-ID", theirs[0][0]));
+        assert.deepEqual([at.of(robbed, "offline_user_session"), Number(at.of(coded, "offline_user_session")) > 0], ["0", true], "one person signed out");
+        works(all);
+        assert.equal(at.of(coded, "offline_user_session"), "0", "everybody signed out");
+      });
+      assert.deepEqual(at.state(robbed), { holds: "webauthn-passwordless", joined: "0", sessions: "0" });
+      assert.equal(at.held(coded), "recovery-authn-codes webauthn-passwordless", "the others keep theirs");
+      for (const how of [start, (one) => typeAddress(one, robbed)]) {
+        await how(robber);
+        await usePasskey(robber);
+        assert.equal(await robber.page.locator("#recoveryCodeInput, #saveRecoveryAuthnCodesBtn, #registerWebAuthn").count(), 0);
+        assert.equal(robber.code, null);
+      }
+      await again.context.close();
+    });
+
+    test("the steps of a sign-in are the same in a new door and in a repaired one", () => {
+      const steps = at.query(`with recursive tree as (select f.id, f.alias::text as path from authentication_flow f join realm r on r.id = f.realm_id where r.name = 'door' and f.alias = 'sign in, recovery codes true'
+        union all select c.id, tree.path || ' > ' || c.alias from tree join authentication_execution e on e.flow_id = tree.id join authentication_flow c on c.id = e.auth_flow_id)
+        select tree.path, e.authenticator, e.requirement, e.authenticator_flow, (select string_agg(x.name || '=' || x.value, ' ' order by x.name) from authenticator_config_entry x where x.authenticator_id = e.auth_config)
+        from tree join authentication_execution e on e.flow_id = tree.id order by tree.path, e.priority`);
+      madeNew ??= steps;
+      assert.ok(steps.split("\n").length >= 8, steps);
+      assert.equal(steps, madeNew);
+    });
+  });
+}
+
+describe("coming from outside, judged by what is there afterwards", options, () => {
+  // The provider is a second realm of this Keycloak, in Google's place. Google itself is not asked by any test.
+  const own = {};
+  let at;
+  before(async () => {
+    if (!LIVE) return;
+    at = door("door-test-1", { DOOR_NEW_PEOPLE: "true", DOOR_APP_REDIRECT: APP });
+    at.remove();
+    await at.open();
+    for (const round of ["false", "true"]) {
+      own[round] = await person();
+      own[round].sub = (await register(own[round], `keyed-${round}@example.org`)).sub;
+      await giveUp(`bare-${round}@example.org`);
+      own[`coded-${round}`] = await person();
+      await register(own[`coded-${round}`], `coded-${round}@example.org`);
+    }
+    await at.desk(async () => {
+      at.kcadm("update", "authentication/required-actions/CONFIGURE_RECOVERY_AUTHN_CODES", "-r", "door", "-s", "enabled=true");
+      standIn(at, ["false", "true"].flatMap((round) => ["keyed", "bare", "coded", "unknown"].map((who) => `${who}-${round}@example.org`)), false);
+    });
+    for (const round of ["false", "true"]) {
+      await own[`coded-${round}`].context.clearCookies();
+      await makeCodes(own[`coded-${round}`]);
+      await keepCodes(own[`coded-${round}`]);
+      await claims(own[`coded-${round}`]);
+    }
+  });
+  after(async () => { for (const one of Object.values(own)) await one.context.close(); at?.remove(); });
+
+  for (const round of ["false", "true"]) test(`new people let in: ${round}. Only the person's own passkey opens an account that is there`, async (t) => {
+    await at.desk(async () => {
+      at.kcadm("update", "identity-provider/instances/outside", "-r", "door", "-s", `firstBrokerLoginFlowAlias=outside sign-in, new people ${round}`);
+      // Somebody with codes and no passkey: the lost key was removed.
+      const [{ id }] = JSON.parse(at.kcadm("get", "users", "-r", "door", "-q", `email=coded-${round}@example.org`));
+      for (const one of JSON.parse(at.kcadm("get", `users/${id}/credentials`, "-r", "door")))
+        if (one.type === "webauthn-passwordless") at.kcadm("delete", `users/${id}/credentials/${one.id}`, "-r", "door");
+      at.kcadm("create", "realms/door/logout-all");
+      if (round === "false") return;
+      // What was joined to somebody in the first round, found and taken away with the commands of the release notes.
+      const type = (text) => { const done = at.type(text); assert.equal(done.status, 0, `${text}\n${done.stdout}\n${done.stderr}`); return done.stdout; };
+      const joined = type(commands("CHANGELOG.md", "Which outside accounts are joined")).match(/keyed-false@example\.org +\| (\S+) +\| \S+ +\| (\S+)/);
+      type(commands("CHANGELOG.md", "Take away at the desk what its person does not know").split("\n")[1].replace("THE-ID", joined[2]).replace("THE-PROVIDER", joined[1]));
+      assert.equal(at.of("keyed-false@example.org", "federated_identity"), "0");
+    });
+    for (const [who, holds] of [["bare", ""], ["coded", "recovery-authn-codes"], ["keyed", "webauthn-passwordless"]]) {
+      const email = `${who}-${round}@example.org`;
+      const { thief, key } = await stranger(`thief-of-${email}`);
+      assert.deepEqual(at.state(email), { holds, joined: "0", sessions: "0" });
+      // Twice: what a refused try left joined would let the second one in.
+      for (const turn of ["first", "second"]) {
+        const nothing = async () => {
+          t.diagnostic(`${email}, ${turn} try, told: ${(await told(thief.page)).slice(0, 160)}`);
+          assert.equal(await thief.page.locator("#registerWebAuthn, #saveRecoveryAuthnCodesBtn").count(), 0, `${email}: the thief may make a key or codes`);
+          assert.equal(thief.code, null, `${email}: the thief is in`);
+        };
+        await comeFromOutside(thief, email);
+        await thief.page.locator("#linkAccount").click();
+        await pause(1000);
+        await nothing();
+        assert.equal(await signInButton(thief.page).count(), who === "keyed" ? 1 : 0, email);
+        if (who === "keyed") {
+          await forge(thief.page, key);
+          await nothing();
+        }
+        assert.equal(await isIn(thief), null, email);
+        assert.deepEqual(at.state(email), { holds, joined: "0", sessions: "0" }, `${email}, ${turn} try`);
+      }
+      await thief.context.close();
+    }
+    const me = own[round], email = `keyed-${round}@example.org`;
+    await me.context.clearCookies();
+    await comeFromOutside(me, email);
+    await me.page.locator("#linkAccount").click();
+    await usePasskey(me);
+    assert.equal((await claims(me)).sub, me.sub);
+    assert.deepEqual(at.state(email), { holds: "webauthn-passwordless", joined: "1", sessions: "1" });
+    const unknown = await person(), nobody = `unknown-${round}@example.org`;
+    await comeFromOutside(unknown, nobody);
+    await pause(1000);
+    assert.equal(unknown.code, null);
+    // Where new people are let in this is one: an account of their own, and a passkey to make before they are in.
+    assert.equal(await unknown.page.locator("#registerWebAuthn").count(), round === "true" ? 1 : 0);
+    assert.equal(at.query(`select count(*) from user_entity u join realm r on r.id = u.realm_id and r.name = 'door' where u.email = '${nobody}'`), round === "true" ? "1" : "0");
+    await unknown.context.close();
   });
 });

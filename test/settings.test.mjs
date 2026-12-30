@@ -44,6 +44,26 @@ test("every flow the realm names exists, for each value the operator may declare
   }
 });
 
+/** Keycloak counts a REQUIRED step that a person has not set up yet as passed, and offers to set it up: after a name alone that lets
+    anybody in. It does so for the steps a person may set up while signing in; the passkey without a name is none of them. */
+test("nothing that a person could set up on the way stands REQUIRED in a sign-in, and a block with a condition holds one", () => {
+  const all = realm.authenticationFlows.flatMap((one) => one.authenticationExecutions);
+  const proofs = all.filter((one) => !one.authenticatorFlow && /recovery|otp|^webauthn-authenticator$/.test(one.authenticator));
+  assert.ok(proofs.length > 0, "the step that asks for a code was read");
+  assert.deepEqual(proofs.filter((one) => one.requirement !== "ALTERNATIVE"), []);
+  // Without a condition in it that is switched on, such a block is left out, and the name alone would do.
+  const blocks = all.filter((one) => one.requirement === "CONDITIONAL");
+  assert.deepEqual(blocks.map((one) => one.flowAlias), ["proof after the name"]);
+  const [condition, proof, ...more] = flow("proof after the name").authenticationExecutions;
+  assert.deepEqual([condition.authenticator, condition.requirement, proof.flowAlias, proof.requirement, more.length], ["conditional-credential", "REQUIRED", "code or passkey", "REQUIRED", 0]);
+  assert.deepEqual(realm.authenticatorConfig.find((one) => one.alias === condition.authenticatorConfig).config, { credentials: "webauthn-passwordless", included: "false" });
+  // A step beside others that is ALTERNATIVE is not asked for where one of them is REQUIRED.
+  for (const one of realm.authenticationFlows) {
+    const kinds = new Set(one.authenticationExecutions.map((step) => step.requirement));
+    assert.ok(!(kinds.has("ALTERNATIVE") && (kinds.has("REQUIRED") || kinds.has("CONDITIONAL"))), one.alias);
+  }
+});
+
 test("an outside sign-in is joined to a known account only after that account's passkey", () => {
   for (const value of ["true", "false"]) {
     const list = steps(`outside sign-in, new people ${value}`);
@@ -231,7 +251,7 @@ test("the German pages follow the English ones: the same sections, tables and co
 
 test("every file and every section a page points to is there", () => {
   const anchor = (line) => line.replace(/^#+ /, "").toLowerCase().replace(/[^\p{L}\p{N} -]/gu, "").replaceAll(" ", "-");
-  for (const page of ["README.md", "INSTALL.md", "docs/in-a-closed-box.md", "docs/de/README.md", "docs/de/INSTALL.md", "docs/de/in-a-closed-box.md"]) {
+  for (const page of ["README.md", "INSTALL.md", "CHANGELOG.md", "docs/in-a-closed-box.md", "docs/de/README.md", "docs/de/INSTALL.md", "docs/de/in-a-closed-box.md"]) {
     for (const [, target] of read(page).matchAll(/\]\((?!https:)([^)]+)\)/g)) {
       const [path, section] = target.split("#");
       const there = path ? join(dirname(page), path) : page;
